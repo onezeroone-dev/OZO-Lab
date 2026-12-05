@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (OZO Lab rework, phase 1)
+
+- Agents: consultant, Linny, Dinny, Commela, Lawra, Contesta
+- The human decided the OZO Lab rework (merges, "OZO Lab" naming, frozen old Gallery names, OZO-AD-Lab renamed OZO-Lab at release); see `~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`.
+- Read-only phase 1 reviews of this repo; findings in `~/Git/Orchestrator/claude/global-projects/ozo-lab/REWORK-PHASE1-REVIEW.md`. Nothing in the repo changed.
+- STATUS.md rewritten for the rework.
+
 ## 2026-12-04
 
 - Agents: consultant, Pshelly

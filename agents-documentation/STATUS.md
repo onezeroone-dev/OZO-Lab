@@ -1,28 +1,58 @@
 # Status: resume here
 
-Last handoff: 2026-12-04
+Last handoff: 2026-12-05
 
-Onboarding. The repo was read for the first time with agents on 2026-12-04 and an onboarding plan was written ([plans/ozo-ad-lab-onboarding-plan-1.md](plans/ozo-ad-lab-onboarding-plan-1.md)). No code, answer files or project docs were changed, and the lab VMs weren't touched. Early observations (unverified) are in [KNOWLEDGE.md](KNOWLEDGE.md). Security-relevant: lab passwords are committed in plain text (DSRM password in the server first-boot script, the domain-join credential in the client answer file, every lab user's password in the configuration JSON). That appears deliberate for a public teaching lab, but needs PaulBlart's review and the human's explicit risk decision. There is no automated test suite, which is a critical gap.
+Part of the OZO Lab rework (decisions and release order in
+`~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`). This repo will be
+**renamed `OZO-Lab` on GitHub at release time** (release order step 3), not
+before: the frozen Gallery script `ozo-ad-lab-implement-customization-prerequisites`
+finds this repo's zipball folder by the old name. Never create a new repo
+called `OZO-AD-Lab` afterwards, or GitHub's redirect breaks. Shared names
+change to "OZO Lab"; everything inside the AD VMs keeps "AD" (the `OZO AD Lab`
+ISO folder, `C:\ProgramData\OZO AD Lab`, the task name).
+
+Phase 1 read-only reviews were done on 2026-12-05 (Linny: server build; Dinny:
+client build; Commela: docs; Lawra: licensing; Contesta: no tests). Full
+findings: `~/Git/Orchestrator/claude/global-projects/ozo-lab/REWORK-PHASE1-REVIEW.md`.
+Nothing in this repo has changed. There is still no test suite (critical).
 
 ## Blocker
 
-None.
+None. Phase 2 work here waits on the human's choices below.
 
 ## Next steps
 
-1. Finish M1: follow section (a) of the onboarding plan. Read the write-up from https://onezeroone.dev/active-directory-lab-part-i-introduction/ (especially the Architecture page) and answer the open questions with the human.
-2. Ask the human whether PaulBlart should review the committed lab credentials and the build's security posture now (plan, Teammates), and record the human's decision in DECISIONS.md.
-3. M2: Pshelly's code review of the four build scripts, plan section (b). Ask Linny about the DHCP cold-start race fix at the same time.
-4. M4: build the static Pester suite (JSON, XML and script checks), plan section (d); it needs no lab.
-5. M3: Commela's pass, plan section (c).
+1. Ask the human the open questions below; record answers in DECISIONS.md.
+2. Linny fixes the server build (each is in the review, with line numbers):
+   install `FS-DFS-Namespace` and make `New-DfsnRoot` idempotent (probable
+   cause of the write-up's known issue); DHCP pool to .101-.254 (today .11-.254);
+   DHCP delayed start; stage markers, ADWS wait and idempotent steps; the
+   duplicate "IT AD Delegates" group in the configuration JSON. Confirm the
+   DFSN cause on the next DC boot: `Get-WindowsFeature FS-DFS-Namespace`,
+   `Get-Service Dfs`, `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`.
+3. Pshelly writes the client's domain-join readiness gate and fallback
+   (Dinny's design), and a static Pester suite (JSON, XML and script parse
+   checks; no lab needed).
+4. At the rename: remove the two Windows SIM `.clg` catalogs from `WIM/`
+   (Lawra) and ignore `WIM/*/*.clg`; update `cpi:offlineImage` paths to
+   `c:/ozo-lab/...`; Commela writes the full README (her outline) with the
+   licence, trademark, Microsoft media and public-credentials statements;
+   Acknowledgements heading (missing today).
+5. Rebuild the AD lab on `ZA-XPS-8940` to verify the build fixes.
 
 ## Done but unverified
 
-- Nothing executable changed. PSScriptAnalyzer baseline in KNOWLEDGE.md was run 2026-12-04.
+- Nothing changed in this repo.
 
 ## Open questions
 
-- Are the committed lab passwords an accepted, deliberate choice (they're also published on the write-up)? Only the human can accept that risk.
-- What consumes `ozo-ad-lab-configuration.json`? No script in the Orchestrator workspace references it; presumably `ozo-ad-manage-directory-objects` and `ozo-ad-manage-delegations` (installed on the DC by the first-boot script) are run by hand per the write-up.
-- Should the DHCP cold-start race (lab notes) be fixed here, for example by setting the DHCP Server service to delayed start?
-- The CHANGELOG mentions Linux automation scripts and `dnf-automatic`, but no Linux files remain. Should the CHANGELOG say when they were removed?
+- Committed lab passwords: accepted risk for a public teaching lab, or
+  prompt/randomise them? PaulBlart should review first (firewall off on both
+  VMs, unpinned Gallery installs run as admin at build time, Base64 is not
+  protection). Only the human can accept the risk.
+- DHCP pool: change the script to .101-.254 (recommended) or the documents?
+- Client: fixed host name (`client`), first-logon friction settings, and
+  logging on as `CONTOSO\Administrator` rather than the local account?
+- Keep the firewall off (lab shortcut) or on with rule groups (a GPO lesson)?
+- Replace the sample contact "William Gates" in the configuration JSON with
+  an obviously fictional persona (Lawra)?
