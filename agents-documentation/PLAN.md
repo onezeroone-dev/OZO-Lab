@@ -27,6 +27,6 @@ Cross-repo plan and release order: `~/Git/Orchestrator/claude/global-projects/oz
 - [x] **M6: Rename to OZO-Lab.** 2026-12-05, on GitHub and locally.
 - [x] **M7: Server build fixes, M2 pins and signature gate, static suite** (Linny). 2026-12-05; 45/45 static tests on both editions. Unverified in a build.
 - [x] **M8: Client fixes, DC time source and review fixes** (Pshelly; reviewed by Dinny, Linny and PaulBlart). 2026-12-05; static suite 86/86 on both editions. Unverified in a build.
-- [~] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela (README, CHANGELOG, comments) and Lawra (licence, terms, SECURITY.md) done 2026-12-05; Dinny redrew the diagram (D9). Contesta's audit and run are next.
+- [x] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela (README, CHANGELOG, comments) and Lawra (licence, terms, SECURITY.md) done 2026-12-05; Dinny redrew the diagram (D9). Contesta audited the suite; her final official run was green and sound, 92/92 on both editions (2026-12-05). Release is next.
 - [ ] **M10: Release v2.0.0.**
 - [ ] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC.

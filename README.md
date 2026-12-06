@@ -177,6 +177,8 @@ pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-Tests.ps1
 ```
 
+The test script exits with `0` only when the whole run passed. Otherwise it exits with the number of failed tests, test files and setup blocks (at least `1`), so a test file that fails to load also fails the run. It writes a warning for each skipped test, with the reason given to `Set-ItResult -Skipped -Because` when there is one; skipped tests don't change the exit code. Add `-Output Detailed` to list every test. If Pester 5.5 or later or PSScriptAnalyzer isn't installed, the run fails rather than skipping tests. To install them, run `Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck` and `Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`; `-Force` installs Pester beside the Pester 3.4.0 that ships with Windows.
+
 The tests can't show how the builds behave in a real VM; only building the lab does that.
 
 ## Changelog

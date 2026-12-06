@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (OZO Lab rework, phase 2 step 4: Contesta's audit)
+
+- Agents: consultant, Contesta, Pshelly, Commela
+- Contesta audited the static suite: the `.clg` test passed vacuously outside git, and one test pinned a comment. Pshelly fixed both (skip unless the repo root is its own git top level; a comma-decimal behaviour test), added count > 0 guards and a skip warning in the runner.
+- Commela: exit-code, `-Output Detailed`, skip-warning and Pester `-Force` lines in the README. Contesta's final official run: green and sound, 92/92 on 7 and 5.1.
+
 ## 2026-12-05 (OZO Lab rework, phase 2 step 4)
 
 - Agents: consultant, Pshelly, Commela, Dinny, Lawra, PaulBlart

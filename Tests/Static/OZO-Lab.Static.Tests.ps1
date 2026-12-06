@@ -83,14 +83,20 @@ Describe "Build script <Name>" -ForEach $BuildScripts {
     }
     It "pins every Install-Module, Install-Script and Install-PackageProvider to an exact version" {
         $Ast = Get-TestAst -Path $Path
-        ForEach ($Command in (Get-TestCommand -Ast $Ast -Name "Install-Module", "Install-Script", "Install-PackageProvider")) {
+        $Commands = @(Get-TestCommand -Ast $Ast -Name "Install-Module", "Install-Script", "Install-PackageProvider")
+        # Every build script installs something (NuGet in specialize, the Gallery items in oobeSystem); an empty match would check nothing
+        $Commands.Count | Should -BeGreaterThan 0
+        ForEach ($Command in $Commands) {
             Get-TestParameterValue -Command $Command -Name "RequiredVersion" | Should -Not -BeNullOrEmpty -Because $Command.Extent.Text
             Get-TestParameterValue -Command $Command -Name "MinimumVersion" | Should -BeNullOrEmpty -Because $Command.Extent.Text
         }
     }
     It "installs Gallery modules and scripts only from the PSGallery repository" {
         $Ast = Get-TestAst -Path $Path
-        ForEach ($Command in (Get-TestCommand -Ast $Ast -Name "Install-Module", "Install-Script")) {
+        $Commands = @(Get-TestCommand -Ast $Ast -Name "Install-Module", "Install-Script")
+        # Determine if this is an oobeSystem script, which installs the Gallery items; the specialize scripts install only NuGet, so an empty match is right there
+        If ($Name -like "*oobesystem-synchronous.ps1") { $Commands.Count | Should -BeGreaterThan 0 }
+        ForEach ($Command in $Commands) {
             (Get-TestParameterValue -Command $Command -Name "Repository").Extent.Text.Trim('"', "'") | Should -Be "PSGallery" -Because $Command.Extent.Text
         }
     }
@@ -265,7 +271,10 @@ Describe "Client build" {
         $Shutdown = @(Get-TestCommand -Ast $OobeAst -Name "shutdown.exe")
         $Shutdown.Count | Should -Be 1
         $Shutdown[0].Extent.Text | Should -Be '& shutdown.exe /r /t $RestartPlan.Seconds /c $RestartPlan.Message'
-        ForEach ($Call in (Get-TestCommand -Ast $OobeAst -Name "Restart-Computer")) {
+        $Restarts = @(Get-TestCommand -Ast $OobeAst -Name "Restart-Computer")
+        # An empty match would leave the fallback unchecked
+        $Restarts.Count | Should -BeGreaterThan 0
+        ForEach ($Call in $Restarts) {
             $Node = $Call
             While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.IfStatementAst]) { $Node = $Node.Parent }
             $Node.Clauses[0].Item1.Extent.Text | Should -Be '$LASTEXITCODE -ne 0'
@@ -340,6 +349,8 @@ Describe "Both builds" {
         $Uninstall.Count | Should -Be 1
         Get-TestParameterValue -Command $Uninstall[0] -Name "RequiredVersion" | Should -Not -BeNullOrEmpty
         $LastScriptInstall = (Get-TestCommand -Ast $Ast -Name "Install-Script" | Where-Object { $_.Extent.StartOffset -gt $Function.Extent.EndOffset -or $_.Extent.EndOffset -lt $Function.Extent.StartOffset } | ForEach-Object { $_.Extent.StartOffset } | Measure-Object -Maximum).Maximum
+        # With no Install-Script call the maximum is $null, and any offset is greater than $null
+        $LastScriptInstall | Should -Not -BeNullOrEmpty
         $Calls = @(Get-TestCommand -Ast $Ast -Name "Remove-OZOLabUnpinnedModule")
         $Calls.Count | Should -Be 1
         $Calls[0].Extent.StartOffset | Should -BeGreaterThan $LastScriptInstall
@@ -502,8 +513,15 @@ Describe "Server time source" {
         $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
         ($Warnings -join " ") | Should -Match "Injected restart failure"
     }
-    It "explains that the NTP check assumes '.' as the decimal separator and falls back safely under other locales" {
-        ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Set-OZOLabTimeSource" }, $true)).Extent.Text | Should -Match 'assumes "\." as the decimal separator'
+    It "keeps the Hyper-V provider on and warns when w32tm prints its offsets with a comma decimal separator (another locale)" {
+        # The NTP check expects "." in the offsets; under a locale that prints "," it must fall back safely rather than switch
+        $script:Fake.StripOutput = @("Tracking time.windows.com [20.101.57.9:123].", "12:00:00, +00,0012345s", "12:00:02, -00,0004321s")
+        $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        ($Warnings -join " ") | Should -Match "keeps the Hyper-V host as its time source"
+        Should -Invoke -CommandName Invoke-OZOLabW32tm -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq "/config" }
+        Should -Invoke -CommandName Set-ItemProperty -Times 0 -Exactly -ParameterFilter { $Value -eq 0 }
+        Should -Invoke -CommandName Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Path -eq $script:ProviderKey -and $Value -eq 1 }
+        Should -Invoke -CommandName Restart-Service -Times 0 -Exactly
     }
     It "runs w32tm with a local Continue preference, so its errors can't stop the stage" {
         ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabW32tm" }, $true)).Body.Extent.Text | Should -Match '\$ErrorActionPreference = "Continue"'
@@ -543,8 +561,25 @@ Describe "Directory configuration JSON" {
 
 Describe "Repository contents" {
     It "tracks no Windows SIM catalog (.clg) files and ignores them" {
-        Push-Location -LiteralPath $RepoRoot
-        Try { @(& git ls-files -- "*.clg") | Should -BeNullOrEmpty } Finally { Pop-Location }
         Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath ".gitignore") | Should -Contain "WIM/*/*.clg"
+        # Determine if the repo root is the top of its own git work tree; an export without .git can sit inside another work tree (the Orchestrator repo ignores /*), where git ls-files lists nothing and the test would pass vacuously
+        $OwnWorkTree = $false
+        Try {
+            $TopLevel = & git -C $RepoRoot rev-parse --show-toplevel 2>$null
+            # Determine if git found a top level; compare it with the repo root as full Windows paths, ignoring case and trailing separators
+            If ($LASTEXITCODE -eq 0 -and [String]::IsNullOrWhiteSpace("$TopLevel") -eq $false) {
+                $Normalise = { Param ([String]$Path) [System.IO.Path]::GetFullPath($Path.Trim().Replace("/", "\")).TrimEnd("\") }
+                $OwnWorkTree = [String]::Equals((& $Normalise "$TopLevel"), (& $Normalise $RepoRoot), [System.StringComparison]::OrdinalIgnoreCase)
+            }
+        } Catch {
+            $OwnWorkTree = $false
+        }
+        If ($OwnWorkTree -eq $false) {
+            Set-ItResult -Skipped -Because "the repo root isn't the top of its own git work tree (an export, perhaps inside another repo), or git isn't available, so its tracked files can't be listed"
+            return
+        }
+        $Tracked = @(& git -C $RepoRoot ls-files -- "*.clg")
+        $LASTEXITCODE | Should -Be 0 -Because "git ls-files must succeed for an empty list to mean anything"
+        $Tracked | Should -BeNullOrEmpty
     }
 }
