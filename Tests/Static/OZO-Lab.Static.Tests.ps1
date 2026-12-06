@@ -197,18 +197,47 @@ Describe "Client build" {
             Return ($Calls | ForEach-Object { $_.Extent.StartOffset } | Measure-Object -Minimum).Minimum
         }
     }
-    It "gives the client the fixed host name 'client'" {
-        $ClientXml.SelectSingleNode("//u:settings[@pass='specialize']/u:component[@name='Microsoft-Windows-Shell-Setup']/u:ComputerName", $ClientNamespace).InnerText | Should -Be "client"
+    It "leaves the client's host name to Windows Setup, so any number of clients can be installed from the same ISO without sharing a computer object" {
+        $Node = $ClientXml.SelectSingleNode("//u:settings[@pass='specialize']/u:component[@name='Microsoft-Windows-Shell-Setup']/u:ComputerName", $ClientNamespace)
+        $Node | Should -Not -BeNullOrEmpty
+        $Node.InnerText | Should -BeNullOrEmpty
     }
     It "waits for a domain controller with the domain locator, with a deadline, renewing the DHCP lease while there is no address" {
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDomainController" }, $true)
         $Function | Should -Not -BeNullOrEmpty
         $Body = $Function.Body.Extent.Text
-        $Body | Should -Match 'nltest\.exe \("/dsgetdc:" \+ \$DomainName\)'
+        $Body | Should -Match 'nltest\.exe \("/dsgetdc:" \+ \$DomainName\) /force'
         $Body | Should -Match '\$LASTEXITCODE -eq 0'
         $Body | Should -Match '\$Deadline'
         $Body | Should -Match 'ipconfig\.exe /renew'
         $Oobe | Should -Match '\$DomainName\s+= "contoso\.com"'
+    }
+    It "waits up to 45 minutes for the domain controller, which may still be building when both VMs start together" {
+        $Oobe | Should -Match '(?m)^\$DomainWaitMinutes\s+= 45\r?$'
+    }
+    It "logs that the client is already in the domain when the unattended join worked" {
+        $Oobe | Should -Match 'Write-Host \("Already in " \+ \$DomainName \+ " \(unattended join\)\."\)'
+    }
+    It "installs the pinned NuGet provider again after the domain controller answers and before the Gallery installs, with the same version as the specialize pass" {
+        $SpecializeVersion = ($SpecializeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$NuGetProviderVersion' }, $true)).Right.Extent.Text
+        $OobeVersion = ($OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$NuGetProviderVersion' }, $true)).Right.Extent.Text
+        $OobeVersion | Should -Not -BeNullOrEmpty
+        $OobeVersion | Should -Be $SpecializeVersion
+        $Provider = Get-TestTopLevelOffset -Ast $OobeAst -Name "Install-PackageProvider"
+        $Provider | Should -BeGreaterThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Wait-OZOLabDomainController")
+        $Provider | Should -BeLessThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Install-Module")
+    }
+    It "records a failure of <_> for the restart message" -ForEach @("Install-PackageProvider", "Install-Module", "Install-Script") {
+        $Call = @(Get-TestCommand -Ast $OobeAst -Name $_ | Where-Object { $Node = $_.Parent; While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Node = $Node.Parent }; $null -eq $Node })[0]
+        (Get-TestParameterValue -Command $Call -Name "ErrorAction").Extent.Text | Should -Be "Stop"
+        $Node = $Call
+        While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.TryStatementAst]) { $Node = $Node.Parent }
+        $Node.CatchClauses[0].Body.Extent.Text | Should -Match '\$HadErrors = \$true'
+    }
+    It "records a refused or failed event log provider setup, and modules outside the pin table, for the restart message" {
+        $Oobe | Should -Match '(?s)Refusing to run.*?\$HadErrors = \$true'
+        $Oobe | Should -Match '(?s)The event log provider setup script exited with.*?\$HadErrors = \$true'
+        $Oobe | Should -Match '(?s)\$Unpinned = @\(Remove-OZOLabUnpinnedModule\).*?Write-Error -Message \("Modules that aren''t pinned were installed: ".*?\$HadErrors = \$true'
     }
     It "waits for the domain controller before the first Gallery install, which needs the network" {
         $Wait = Get-TestTopLevelOffset -Ast $OobeAst -Name "Wait-OZOLabDomainController"
@@ -221,20 +250,21 @@ Describe "Client build" {
         $Calls.Count | Should -Be 1
         (Get-TestParameterValue -Command $Calls[0] -Name "DomainName").Extent.Text | Should -Be '$DomainName'
         Get-TestParameterValue -Command $Calls[0] -Name "Restart" | Should -BeNullOrEmpty
-        $Guard = $Calls[0]
-        While ($null -ne $Guard -and $Guard -isnot [System.Management.Automation.Language.IfStatementAst]) { $Guard = $Guard.Parent }
-        While ($null -ne $Guard.Parent -and -not ($Guard.Clauses[0].Item1.Extent.Text -match '\$Joined -eq \$false')) { $Guard = $Guard.Parent; While ($null -ne $Guard -and $Guard -isnot [System.Management.Automation.Language.IfStatementAst]) { $Guard = $Guard.Parent } }
-        $Guard.Clauses[0].Item1.Extent.Text | Should -Match '\$Joined -eq \$false'
+        # The join must sit in the Else branch of the check whether the unattended join already worked
+        $Guard = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.IfStatementAst] -and $Node.Clauses[0].Item1.Extent.Text -eq '$Joined -eq $true' -and $null -ne $Node.ElseClause }, $true)
+        $Guard | Should -Not -BeNullOrEmpty
+        $Calls[0].Extent.StartOffset | Should -BeGreaterThan $Guard.ElseClause.Extent.StartOffset
+        $Calls[0].Extent.EndOffset | Should -BeLessThan $Guard.ElseClause.Extent.EndOffset
     }
     It "fails loudly, with the manual join command, when no domain controller answers" {
         $Oobe | Should -Match 'Write-Error -Message \("No domain controller for '
         $Oobe | Should -Match 'Add-Computer -DomainName " \+ \$DomainName \+ " -Credential CONTOSO\\Administrator -Restart'
     }
-    It "restarts with a 60-second message that says whether the client joined the domain, and falls back to Restart-Computer only if that fails" {
-        $Oobe | Should -Match '\[String\]\$RestartMessage = "OZO AD Lab client setup is finished\. Joined " \+ \$DomainName \+ ": " \+ \$Joined \+ "\. Restarting in 60 seconds\."'
+    It "restarts with the planned delay and message, and falls back to Restart-Computer only if that fails" {
+        $Oobe | Should -Match '\$RestartPlan = Get-OZOLabRestartPlan -Joined \$Joined -HadErrors \$HadErrors'
         $Shutdown = @(Get-TestCommand -Ast $OobeAst -Name "shutdown.exe")
         $Shutdown.Count | Should -Be 1
-        $Shutdown[0].Extent.Text | Should -Be '& shutdown.exe /r /t 60 /c $RestartMessage'
+        $Shutdown[0].Extent.Text | Should -Be '& shutdown.exe /r /t $RestartPlan.Seconds /c $RestartPlan.Message'
         ForEach ($Call in (Get-TestCommand -Ast $OobeAst -Name "Restart-Computer")) {
             $Node = $Call
             While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.IfStatementAst]) { $Node = $Node.Parent }
@@ -258,6 +288,27 @@ Describe "Client build" {
         While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.TryStatementAst]) { $Node = $Node.Parent }
         $Node | Should -Not -BeNullOrEmpty
         (Get-Content -LiteralPath $SpecializePath -Raw) | Should -Match 'If \(\(Get-ExecutionPolicy -Scope LocalMachine\) -ne "RemoteSigned"\)'
+    }
+}
+
+Describe "Client restart message" {
+    BeforeAll {
+        $OobeAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\oobesystem-synchronous.ps1")
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Get-OZOLabRestartPlan" }, $true)
+        If ($null -eq $Function) { Throw "The client script has no Get-OZOLabRestartPlan function." }
+        . ([ScriptBlock]::Create($Function.Extent.Text))
+        $DomainName = "contoso.com"
+    }
+    It "joined=<Joined>, errors=<HadErrors>: waits <Seconds> seconds and says so" -ForEach @(
+        @{ Joined = $true; HadErrors = $false; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds." }
+        @{ Joined = $true; HadErrors = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished with errors, and this computer joined contoso.com. Restarting in 60 seconds." }
+        @{ Joined = $false; HadErrors = $false; Seconds = 600; Message = "OZO AD Lab client setup is finished, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
+        @{ Joined = $false; HadErrors = $true; Seconds = 600; Message = "OZO AD Lab client setup is finished with errors, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
+    ) {
+        $Plan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors
+        $Plan.Seconds | Should -Be $Seconds
+        $Plan.Message | Should -BeExactly $Message
+        $Plan.Message.Length | Should -BeLessThan 512 -Because "shutdown.exe /c accepts at most 512 characters"
     }
 }
 
@@ -292,6 +343,20 @@ Describe "Both builds" {
         $Calls = @(Get-TestCommand -Ast $Ast -Name "Remove-OZOLabUnpinnedModule")
         $Calls.Count | Should -Be 1
         $Calls[0].Extent.StartOffset | Should -BeGreaterThan $LastScriptInstall
+    }
+    It "return the installed modules outside the pin table from Remove-OZOLabUnpinnedModule (PaulBlart M2 remainder)" {
+        $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Remove-OZOLabUnpinnedModule" }, $true)
+        . ([ScriptBlock]::Create($Function.Extent.Text))
+        $GalleryModules = [Ordered]@{ "OZO" = "1.8.0"; "OZOLogger" = "1.1.0" }
+        Mock -CommandName Get-InstalledModule -MockWith { [PSCustomObject]@{ Name = "OZO"; Version = "1.8.0" }; [PSCustomObject]@{ Name = "OZOLogger"; Version = "1.1.0" }; [PSCustomObject]@{ Name = "Transitive"; Version = "9.9.9" }; [PSCustomObject]@{ Name = "Another"; Version = "1.0" } } -ParameterFilter { $null -eq $Name }
+        Mock -CommandName Get-InstalledModule -MockWith { [PSCustomObject]@{ Name = $Name; Version = $GalleryModules[$Name] } } -ParameterFilter { $null -ne $Name }
+        Mock -CommandName Get-Module -MockWith { }
+        Mock -CommandName Uninstall-Module -MockWith { }
+        @(Remove-OZOLabUnpinnedModule) | Should -Be @("Another", "Transitive")
+        Should -Invoke -CommandName Uninstall-Module -Times 0 -Exactly
+    }
+    It "stop the server stage when a module outside the pin table was installed" {
+        ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabFirstBoot" }, $true)).Body.Extent.Text | Should -Match '(?s)\$Unpinned = @\(Remove-OZOLabUnpinnedModule\)\s*\n\s*If \(\$Unpinned\.Count -gt 0\) \{ Throw'
     }
     It "have no PSScriptAnalyzer warnings in Builds, except the accepted public lab password and the lab's fixed DC name" {
         $Findings = @(Invoke-ScriptAnalyzer -Path (Join-Path -Path $RepoRoot -ChildPath "Builds") -Recurse -Severity Warning, Error -ExcludeRule "PSAvoidUsingConvertToSecureStringWithPlainText", "PSAvoidUsingComputerNameHardcoded")
@@ -361,12 +426,32 @@ Describe "Server time source" {
         Should -Invoke -CommandName Set-ItemProperty -Times 0 -Exactly -ParameterFilter { $Value -eq 0 }
         Should -Invoke -CommandName Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Path -eq $script:ProviderKey -and $Value -eq 1 }
     }
-    It "turns the Hyper-V provider back on and warns when w32tm <Step> fails" -ForEach @(@{ Step = "/config"; Key = "ConfigExit"; Restarts = 1 }, @{ Step = "/resync"; Key = "ResyncExit"; Restarts = 2 }) {
-        $script:Fake[$Key] = 5
+    It "turns the Hyper-V provider back on and warns when w32tm /config fails" {
+        $script:Fake.ConfigExit = 5
         $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
-        ($Warnings -join " ") | Should -Match ([Regex]::Escape("w32tm " + $Step + " failed with 5"))
+        ($Warnings -join " ") | Should -Match ([Regex]::Escape("w32tm /config failed with 5"))
         Should -Invoke -CommandName Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Path -eq $script:ProviderKey -and $Value -eq 1 }
-        Should -Invoke -CommandName Restart-Service -Times $Restarts -Exactly -ParameterFilter { $Name -eq "w32time" } -Because "the service restarts after the revert, and after /config only if /config succeeded"
+        Should -Invoke -CommandName Restart-Service -Times 1 -Exactly -ParameterFilter { $Name -eq "w32time" }
+        Should -Invoke -CommandName Invoke-OZOLabW32tm -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq "/resync" }
+    }
+    It "keeps the new configuration and only warns when w32tm /resync fails right after the restart" {
+        $script:Fake.ResyncExit = 5
+        $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        ($Warnings -join " ") | Should -Match ([Regex]::Escape("w32tm /resync failed with 5"))
+        Should -Invoke -CommandName Set-ItemProperty -Times 0 -Exactly -ParameterFilter { $Value -eq 1 }
+        Should -Invoke -CommandName Restart-Service -Times 1 -Exactly -ParameterFilter { $Name -eq "w32time" }
+    }
+    It "only warns, and never fails the stage, when restarting the time service fails <When>" -ForEach @(@{ When = "during the revert"; Key = "ConfigExit" }, @{ When = "after /config"; Key = $null }) {
+        # Determine if /config should fail, so the revert runs
+        If ($null -ne $Key) { $script:Fake[$Key] = 5 }
+        Mock -CommandName Restart-Service -MockWith { Throw "Injected restart failure" }
+        $ErrorActionPreference = "Stop"
+        { $null = Set-OZOLabTimeSource 3>&1 } | Should -Not -Throw
+        $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        ($Warnings -join " ") | Should -Match "Injected restart failure"
+    }
+    It "explains that the NTP check assumes '.' as the decimal separator and falls back safely under other locales" {
+        ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Set-OZOLabTimeSource" }, $true)).Extent.Text | Should -Match 'assumes "\." as the decimal separator'
     }
     It "runs w32tm with a local Continue preference, so its errors can't stop the stage" {
         ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabW32tm" }, $true)).Body.Extent.Text | Should -Match '\$ErrorActionPreference = "Continue"'

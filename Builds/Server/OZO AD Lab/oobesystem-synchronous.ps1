@@ -84,7 +84,8 @@ Function Test-OZOLabSignature {
 
 Function Remove-OZOLabUnpinnedModule {
     # Removes any other version of a pinned module that PowerShellGet installed (for example the latest version, pulled in as an unversioned
-    # dependency of a pinned script), so the scripts this build runs load the pinned version
+    # dependency of a pinned script), so the scripts this build runs load the pinned version; returns the names of installed modules that
+    # aren't pinned at all
     ForEach ($Name in $GalleryModules.Keys) {
         Get-InstalledModule -Name $Name -AllVersions -ErrorAction SilentlyContinue | Where-Object { [Version][String]$_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object {
             Write-Warning -Message ("Removing unpinned version " + $_.Version + " of " + $Name + ".")
@@ -93,6 +94,8 @@ Function Remove-OZOLabUnpinnedModule {
         # Warn about any other version that PowerShellGet can't remove (installed some other way)
         Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object { Write-Warning -Message ("Unpinned version " + $_.Version + " of " + $Name + " is installed at " + $_.ModuleBase + ".") }
     }
+    # Return the names of modules PowerShellGet installed that aren't in the pin table: dependencies that an unpinned version pulled in
+    Return @(Get-InstalledModule -ErrorAction SilentlyContinue | Where-Object { @($GalleryModules.Keys) -notcontains $_.Name } | ForEach-Object { [String]$_.Name } | Sort-Object -Unique)
 }
 
 Function Invoke-OZOLabW32tm {
@@ -115,27 +118,37 @@ Function Set-OZOLabTimeSource {
         Write-Host "The DC already takes its time from the NTP servers."
         Return
     }
-    # Determine if NTP gets out: w32tm /stripchart prints "<time>, <offset>s" for each answer and "<time>, error: ..." otherwise
+    # Determine if NTP gets out: w32tm /stripchart prints "<time>, <offset>s" for each answer and "<time>, error: ..." otherwise. The pattern
+    # assumes "." as the decimal separator; under a locale that prints "," the check finds no answer, and the DC safely keeps the Hyper-V provider
     $Check = Invoke-OZOLabW32tm -Arguments @("/stripchart", "/computer:time.windows.com", "/samples:3", "/dataonly")
     If ($Check.ExitCode -ne 0 -or @($Check.Output | Where-Object { $_ -match ',\s*[+-]\d+(\.\d+)?s\s*$' }).Count -eq 0) {
         Write-Warning -Message ("NTP doesn't get out through the host's NAT (w32tm /stripchart exit code " + $Check.ExitCode + "), so the DC keeps the Hyper-V host as its time source. Output: " + ($Check.Output -join " "))
         Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
         Return
     }
-    # Turn the Hyper-V provider off, point the time service at the NTP servers, restart it and resynchronize; on any failure, turn the provider back on
+    # Turn the Hyper-V provider off, point the time service at the NTP servers and restart it; if that fails, turn the provider back on
     Try {
         Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 0 -Type DWord
         $Config = Invoke-OZOLabW32tm -Arguments @("/config", ("/manualpeerlist:" + $PeerList), "/syncfromflags:manual", "/reliable:yes", "/update")
         If ($Config.ExitCode -ne 0) { Throw ("w32tm /config failed with " + $Config.ExitCode + ": " + ($Config.Output -join " ")) }
         Restart-Service -Name "w32time"
-        $Resync = Invoke-OZOLabW32tm -Arguments @("/resync", "/rediscover")
-        If ($Resync.ExitCode -ne 0) { Throw ("w32tm /resync failed with " + $Resync.ExitCode + ": " + ($Resync.Output -join " ")) }
-        Write-Host ("The DC now takes its time from " + $PeerList + ".")
     } Catch {
         Write-Warning -Message ("Unable to switch the DC to the NTP servers (" + $_.Exception.Message + "); turning the Hyper-V time provider back on.")
-        Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
-        Restart-Service -Name "w32time"
+        # Try to turn the provider back on; the stage never fails over the time source, so a failure here is only a warning
+        Try {
+            Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
+            Restart-Service -Name "w32time"
+        } Catch {
+            Write-Warning -Message ("Unable to turn the Hyper-V time provider back on (" + $_.Exception.Message + "); check the time service on the DC.")
+        }
+        Return
     }
+    # Resynchronize; right after the service restarts this can fail for a moment, so a failure only warns and keeps the good configuration
+    $Resync = Invoke-OZOLabW32tm -Arguments @("/resync", "/rediscover")
+    If ($Resync.ExitCode -ne 0) {
+        Write-Warning -Message ("w32tm /resync failed with " + $Resync.ExitCode + " (" + ($Resync.Output -join " ") + "); the time service will synchronize on its own schedule.")
+    }
+    Write-Host ("The DC now takes its time from " + $PeerList + ".")
 }
 
 Function Step-OZOLabAttempt {
@@ -200,8 +213,10 @@ Function Invoke-OZOLabFirstBoot {
     # Install the pinned modules, then the pinned scripts (their module dependencies are then already present)
     ForEach ($Name in $GalleryModules.Keys) { Install-OZOLabGalleryItem -Type "Module" -Name $Name -Version $GalleryModules[$Name] }
     ForEach ($Name in $GalleryScripts.Keys) { Install-OZOLabGalleryItem -Type "Script" -Name $Name -Version $GalleryScripts[$Name] }
-    # Remove any other version of a pinned module (for example one pulled in as an unversioned dependency of a pinned script)
-    Remove-OZOLabUnpinnedModule
+    # Remove any other version of a pinned module (for example one pulled in as an unversioned dependency of a pinned script), and stop if a
+    # module outside the pin table was installed, so the stage is retried rather than run with unreviewed code
+    $Unpinned = @(Remove-OZOLabUnpinnedModule)
+    If ($Unpinned.Count -gt 0) { Throw ("Modules that aren't pinned were installed: " + ($Unpinned -join ", ") + ". Review them, then pin them in this script or remove them.") }
     # Run the OZO Windows Event Log Provider setup script, only if its signature checks out, in its own process
     $EventLogSetupPath = Join-Path -Path $Env:ProgramFiles -ChildPath "WindowsPowerShell\Scripts\ozo-windows-event-log-provider-setup.ps1"
     If ((Test-OZOLabSignature -Path $EventLogSetupPath) -eq $false) {

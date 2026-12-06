@@ -41,3 +41,15 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives:** v1.1.0 (Pshelly's placeholder).
 - **Why:** Decided by the human. The rework changes so much that a major version tells an operator of a 1.x lab (for example one with an `OZO AD Lab NAT` switch) that they may need to start from the beginning.
 - **Revisit if:** never; the tag is pinned by `ozo-lab-implement-prerequisites`.
+
+## D7: Client host name left to Windows Setup (2026-12-05)
+
+- **Decision:** `Builds/Client/Autounattend.xml` keeps an empty `ComputerName`, so Windows Setup picks the name. Step 3b briefly set a fixed `client` (from Dinny's phase 1 suggestion). It was reverted the same day.
+- **Alternatives:** a fixed `client` name, which gives predictable rebuilds but lets only one client exist; a second client's domain join would take over the first one's computer object.
+- **Why:** The human's intent: an operator can install any number of clients from the same ISO. The fixed name had been planned as if it were decided, but the human was never asked. That was the consultant's error.
+- **Revisit if:** the human wants a naming scheme, for example a name prefix with a number.
+
+## D8: GitHub immutable releases on OZO-Lab (2026-12-05)
+
+- **Decision:** The human turned on immutable releases for the OZO-Lab repo before tagging v2.0.0. A published release, and its tag, can't be changed afterwards.
+- **Why:** PaulBlart L3: `ozo-lab-implement-prerequisites` pins the release tag, so the tag must not move. The script also checks the expected commit.
