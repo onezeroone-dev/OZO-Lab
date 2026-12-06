@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (OZO Lab rework, phase 2 step 3b and reviews)
+
+- Agents: consultant, Pshelly, Dinny, Linny, PaulBlart
+- Pshelly: client gate, fallback join, restart message, first-logon policies, DC time source, `Remove-OZOLabUnpinnedModule`, Linny's six M2 items; then fixes from the Dinny, Linny and PaulBlart reviews. Static suite 86/86 on both editions.
+- The human reverted the fixed client name so any number of clients can be built (D7) and turned on GitHub immutable releases (D8).
+
 ## 2026-12-05 (OZO Lab rework, phase 2 step 2)
 
 - Agents: consultant, Linny

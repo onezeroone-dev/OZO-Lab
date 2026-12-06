@@ -34,10 +34,10 @@ anyone new. Commela builds the credits in the repo's root README from this
 list, so keep it accurate and don't remove past contributors.
 
 - Claude (consultant): onboarding setup and coordination
-- Pshelly: PowerShell expert; onboarding plan
+- Pshelly: PowerShell expert; onboarding plan; client fixes, DC time source and review fixes (2026-12-05)
 - Linny: server build review (DFSN, DHCP, robustness); server build fixes, pinned installs, signature gate, static test suite (2026-12-05)
 - PaulBlart: security review (2026-12-05)
-- Dinny: client build and operator-experience review (2026-12-05)
+- Dinny: client build and operator-experience review; review of the client fixes (2026-12-05)
 - Commela: documentation and comment review (2026-12-05)
 - Lawra: licensing and Microsoft media review (2026-12-05)
 - Contesta: confirmed there are no tests (2026-12-05)
