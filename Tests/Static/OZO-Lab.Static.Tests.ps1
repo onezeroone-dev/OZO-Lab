@@ -364,6 +364,47 @@ Describe "Both builds" {
     }
 }
 
+Describe "Server attempt counter" {
+    BeforeAll {
+        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1")
+        # Load the counter function from the server script, so its logic can run here with the task removal mocked
+        $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Step-OZOLabAttempt" }, $true)
+        If ($null -eq $Function) { Throw "The server script has no Step-OZOLabAttempt function." }
+        . ([ScriptBlock]::Create($Function.Extent.Text))
+        # Define the task removal as a stub, so it can be mocked; the real one would remove a scheduled task
+        Function Unregister-OZOLabTask { Throw "Stub; every test mocks this command." }
+    }
+    BeforeEach {
+        # The fake lab folder and limit that the function reads from the script's scope
+        $LabDir = Join-Path -Path $TestDrive -ChildPath ([Guid]::NewGuid().Guid)
+        $null = New-Item -ItemType Directory -Path $LabDir
+        $MaxAttempts = 3
+        $script:CounterPath = Join-Path -Path $LabDir -ChildPath "stage-2-attempts.txt"
+        Mock -CommandName Unregister-OZOLabTask -MockWith { }
+        Mock -CommandName Write-Host -MockWith { }
+    }
+    It "counts attempt <Expected> when the counter <Case>, without removing the task" -ForEach @(
+        @{ Case = "is missing"; Content = $null; Expected = 1 }
+        @{ Case = "is empty"; Content = ""; Expected = 1 }
+        @{ Case = "holds 2"; Content = "2"; Expected = 3 }
+    ) {
+        If ($null -ne $Content) { Set-Content -LiteralPath $script:CounterPath -Value $Content -NoNewline }
+        { Step-OZOLabAttempt -Stage "2" } | Should -Not -Throw
+        (Get-Content -LiteralPath $script:CounterPath -TotalCount 1) | Should -Be ([String]$Expected)
+        Should -Invoke -CommandName Unregister-OZOLabTask -Times 0 -Exactly
+    }
+    It "removes the task and throws once the limit is passed" {
+        Set-Content -LiteralPath $script:CounterPath -Value "3"
+        { Step-OZOLabAttempt -Stage "2" } | Should -Throw "Stage 2 has failed 3 times; stopped retrying.*"
+        Should -Invoke -CommandName Unregister-OZOLabTask -Times 1 -Exactly
+    }
+    It "regression: removes the task and throws the same message when the counter isn't a number, instead of failing at every logon (PaulBlart Low)" {
+        Set-Content -LiteralPath $script:CounterPath -Value "abc"
+        { Step-OZOLabAttempt -Stage "2" } | Should -Throw "Stage 2 has failed 3 times; stopped retrying.*"
+        Should -Invoke -CommandName Unregister-OZOLabTask -Times 1 -Exactly
+    }
+}
+
 Describe "Server time source" {
     BeforeAll {
         $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1")
@@ -425,6 +466,17 @@ Describe "Server time source" {
         Should -Invoke -CommandName Invoke-OZOLabW32tm -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq "/config" }
         Should -Invoke -CommandName Set-ItemProperty -Times 0 -Exactly -ParameterFilter { $Value -eq 0 }
         Should -Invoke -CommandName Set-ItemProperty -Times 1 -Exactly -ParameterFilter { $Path -eq $script:ProviderKey -and $Value -eq 1 }
+    }
+    It "only warns, and never fails the stage, when NTP doesn't get out and turning the Hyper-V provider on fails" {
+        $script:Fake.StripExit = 1
+        $script:Fake.StripOutput = @("The following error occurred: No such host is known. (0x80072AF9)")
+        Mock -CommandName Set-ItemProperty -MockWith { Throw "Injected registry failure" }
+        $ErrorActionPreference = "Stop"
+        { $null = Set-OZOLabTimeSource 3>&1 } | Should -Not -Throw
+        $Warnings = @(Set-OZOLabTimeSource 3>&1 | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        ($Warnings -join " ") | Should -Match "keeps the Hyper-V host as its time source"
+        ($Warnings -join " ") | Should -Match "Injected registry failure"
+        Should -Invoke -CommandName Invoke-OZOLabW32tm -Times 0 -Exactly -ParameterFilter { $Arguments[0] -eq "/config" }
     }
     It "turns the Hyper-V provider back on and warns when w32tm /config fails" {
         $script:Fake.ConfigExit = 5

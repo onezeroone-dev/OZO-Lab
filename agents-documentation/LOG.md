@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (OZO Lab rework, phase 2 step 4)
+
+- Agents: consultant, Pshelly, Commela, Dinny, Lawra, PaulBlart
+- Pshelly: the time-source write only warns; a non-numeric attempt counter stops the retries. PaulBlart closed L8 and reviewed SECURITY.md. Static suite 92/92 on both editions.
+- Commela wrote the README, CHANGELOG and comments; Lawra the licence and terms wording and SECURITY.md; the sample contact is now Avery Example (D10).
+- Dinny redrew the architecture diagram as `ozo-lab-architecture` (D9). The onboarding plan was marked superseded and renamed. Write-up links now use the renamed `ozo-lab-part-*` posts.
+
 ## 2026-12-05 (OZO Lab rework, phase 2 step 3b and reviews)
 
 - Agents: consultant, Pshelly, Dinny, Linny, PaulBlart

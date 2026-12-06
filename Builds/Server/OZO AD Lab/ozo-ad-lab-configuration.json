@@ -2,11 +2,11 @@
     "ADComputers":[],
     "ADContacts":[
         {
-            "FirstName":"William",
-            "LastName":"Gates",
-            "EmailAddress":"wgates@contoso.com",
+            "FirstName":"Avery",
+            "LastName":"Example",
+            "EmailAddress":"aexample@contoso.com",
             "Path":"OU=External Contacts,DC=contoso,DC=com",
-            "TelephoneNumber":"+1-206-555-6738"
+            "TelephoneNumber":"+1-206-555-0100"
         }
     ],
     "ADDefaultObjectsOUs":{

@@ -1,5 +1,7 @@
 # OZO AD Lab: onboarding plan (variant 1)
 
+> **Superseded (2026-12-05).** This draft was never approved. The OZO Lab rework took over its work: sections (a) and (b) through the phase 1 reviews and the server and client fixes (PLAN.md M5, M7, M8), (c) through M9 (Commela), and (d) through the static suite in `Tests/` (M7). The opt-in post-build lab test set in (d) wasn't built; the global STATUS.md "Rebuild-day checks" do that job by hand. The repo was renamed from `OZO-AD-Lab` to `OZO-Lab` on 2026-12-05, and this file was renamed to match. The text below is kept as written, for history: it uses the old names and is out of date.
+
 Author: Pshelly, 2026-12-04. Status: draft, awaiting the human's review.
 
 ## Context

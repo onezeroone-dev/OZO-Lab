@@ -20,11 +20,12 @@ Approved plans are kept in [plans/](plans/), named
 
 ## Other project docs
 
-- [../README.md](../README.md): one line pointing to the write-up, https://onezeroone.dev/active-directory-lab-part-i-introduction/
-- [../CHANGELOG.md](../CHANGELOG.md): release history (current version 1.0.0, 2026-09-21).
+- [../README.md](../README.md): what the release is, how the builds work, installing the VMs; links the write-up at https://onezeroone.dev/ozo-lab-part-i-introduction/
+- [../CHANGELOG.md](../CHANGELOG.md): release history (next release v2.0.0).
+- [../SECURITY.md](../SECURITY.md): how to report a vulnerability, and the accepted risks.
 - `../Builds/Server/` and `../Builds/Client/`: answer files and the `OZO AD Lab` folder copied to `C:\ProgramData\OZO AD Lab` during setup.
-- `../Media/`: write-up images, including the architecture diagram (`ozo-ad-lab-architecture.odg` source).
-- Sibling repos (all in `~/Git/Orchestrator/`): OZO-AD-Lab-Implement-Customization-Prerequisites, OZO-AD-Lab-Customize-ISOs, OZO-AD-Lab-Implement-Installation-Prerequisites, OZO-AD-Lab-Create-VMs, OZO-AD-Lab-Install-VMs.
+- `../Media/`: write-up images, including the architecture diagram (`ozo-lab-architecture.odg` source and `.jpg` export; `ozo-ad-lab-files.jpg` still awaits the human's replacement screenshot).
+- Sibling repos (all in `~/Git/Orchestrator/`): OZO-Lab-Implement-Prerequisites (downloads this release), OZO-AD-Lab-Customize-ISOs, OZO-Lab-Create-VMs.
 - Lab notes shared across projects: `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` (the lab as built 2026-09-28, credentials policy, cold-start pitfalls).
 
 ## Contributors
@@ -34,10 +35,10 @@ anyone new. Commela builds the credits in the repo's root README from this
 list, so keep it accurate and don't remove past contributors.
 
 - Claude (consultant): onboarding setup and coordination
-- Pshelly: PowerShell expert; onboarding plan; client fixes, DC time source and review fixes (2026-12-05)
+- Pshelly: PowerShell expert; onboarding plan; client fixes, DC time source and review fixes; time-source warning and attempt-counter fixes (2026-12-05)
 - Linny: server build review (DFSN, DHCP, robustness); server build fixes, pinned installs, signature gate, static test suite (2026-12-05)
-- PaulBlart: security review (2026-12-05)
-- Dinny: client build and operator-experience review; review of the client fixes (2026-12-05)
-- Commela: documentation and comment review (2026-12-05)
-- Lawra: licensing and Microsoft media review (2026-12-05)
+- PaulBlart: security review; L8 closure and SECURITY.md review (2026-12-05)
+- Dinny: client build and operator-experience review; review of the client fixes; the OZO Lab architecture diagram (2026-12-05)
+- Commela: documentation and comment review; README, CHANGELOG, help and comments for v2.0.0 (2026-12-05)
+- Lawra: licensing and Microsoft media review; licence and terms wording, SECURITY.md (2026-12-05)
 - Contesta: confirmed there are no tests (2026-12-05)

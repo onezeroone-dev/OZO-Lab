@@ -1,15 +1,204 @@
-# One Zero One AD Lab
-For instructions on implementing this lab, please see [OZO AD Lab Part I - Introduction](https://onezeroone.dev/active-directory-lab-part-i-introduction/).
+# OZO Lab
+
+## Description
+This repository holds the build files for the One Zero One (OZO) Lab: a disposable Active Directory test lab with two Hyper-V virtual machines (VMs), a domain controller (`dc.contoso.com`) and a Windows 11 client. The files are Windows Setup answer files and PowerShell scripts. They're copied onto two custom installer ISOs, which then build each VM without anyone at the keyboard.
+
+The lab is for anyone who wants a real Active Directory domain to learn on or test against, on a single Windows computer with Hyper-V. The [OZO Lab series](https://onezeroone.dev/ozo-lab-part-i-introduction/) explains it step by step.
+
+You don't usually download this repository yourself: `ozo-lab-implement-prerequisites -Customization` downloads the release it was tested with and checks it. This README describes what the release contains, what the builds do, and what to expect while the VMs install.
+
+This repository was named `OZO-AD-Lab` until December 2026. Version 2.0.0 is the first release under the new name; if you have a lab built from a 1.x release, see [Upgrading from a 1.x lab](#upgrading-from-a-1x-lab).
 
 ## Security warning
 The lab's passwords are published on purpose. Use the lab only on an isolated, disposable network: never connect its switch to your LAN or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
 
 Lab VMs can reach your local network through NAT. Windows NAT (WinNAT) forwards their traffic to any address the host can reach, including other machines on your LAN, and that traffic arrives with the host's IP address. A machine on your LAN therefore can't tell lab traffic from the host's own, so firewall rules or SSH `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
 
-## Tests
-Static checks of the answer files, build scripts and directory configuration (no Hyper-V, lab VM or network needed; requires Pester 5.5 or later and PSScriptAnalyzer):
+Some settings make the lab easy to use and are unsafe anywhere else:
+
+- **Windows Firewall is off and Remote Desktop is on** in both VMs. The firewall is off for every network profile.
+- **The custom ISOs erase the first disk without asking.** Windows Setup wipes disk 0 and installs on it. Boot the ISOs only in the lab VMs, never on a physical computer.
+- **Windows Setup's licence page is skipped** by the answer files, which accept Microsoft's licence terms for you; see [License](#license).
+
+The lab's accounts and passwords are listed on the series' [Architecture page](https://onezeroone.dev/ozo-lab-part-i-architecture/).
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## Where this release fits
+Building the lab takes these steps. Each one has its own tool and its own page in the series.
+
+|Step|Tool|Series page|
+|----|----|-----------|
+|1. Prepare a host to build the ISOs; this downloads this release to `C:\ozo-lab`|`ozo-lab-implement-prerequisites -Customization`|[Part II: Customization Prerequisites](https://onezeroone.dev/ozo-lab-part-ii-customization-prerequisites/)|
+|2. Build the two custom ISOs from this release and the Windows evaluation ISOs|`ozo-ad-lab-customize-isos`|[Part II: Customize the Installer ISOs](https://onezeroone.dev/ozo-lab-part-ii-customize-the-installer-isos/)|
+|3. Prepare a host to run the lab|`ozo-lab-implement-prerequisites -Installation`|[Part III: Installation Prerequisites](https://onezeroone.dev/ozo-lab-part-iii-installation-prerequisites/)|
+|4. Create the two VMs|`ozo-lab-create-vms -AD`|[Part III: Create the Virtual Machines](https://onezeroone.dev/ozo-lab-part-iii-create-the-virtual-machines/)|
+|5. Start the VMs and let them install|This release, on the ISOs|[Part III: Install the VMs](https://onezeroone.dev/ozo-lab-part-iii-install-the-vms/)|
+
+Steps 1 and 2 can be done once, by one person, who then hands the two custom ISOs to whoever does steps 3 to 5 in the same organisation.
+
+## Release contents
+|Path|What it is|
+|----|----------|
+|`Builds/Server/Autounattend.xml`|The domain controller's Windows Setup answer file.|
+|`Builds/Server/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: sets the domain controller's address and installs its Windows roles.|
+|`Builds/Server/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at logon: creates the forest, then configures DNS, DHCP, organizational units, the file share and the time source.|
+|`Builds/Server/OZO AD Lab/ozo-ad-lab-configuration.json`|The lab's users, groups, organizational units, delegations and Group Policy settings, read by `ozo-ad-manage-directory-objects` and `ozo-ad-manage-delegations`.|
+|`Builds/Client/Autounattend.xml`|The client's Windows Setup answer file. It joins the client to `contoso.com`.|
+|`Builds/Client/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: installs the pinned NuGet package provider, sets the execution policy and enables the local Administrator account.|
+|`Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts.|
+|`ISO`, `WIM`|Empty working folders that `ozo-ad-lab-customize-isos` uses while it builds the ISOs. `ozo-lab-implement-prerequisites` adds a `Mount` folder beside them.|
+|`Media`|Diagrams and screenshots of the lab.|
+|`Tests`|Static tests for the build files; see [Running the tests](#running-the-tests).|
+|`SECURITY.md`|How to report a security problem, and the risks the lab accepts by design.|
+
+On each ISO, the build files are in the `OZO AD Lab` folder. Windows Setup copies that folder to `C:\ProgramData\OZO AD Lab` in the VM, and each script writes its log (a PowerShell transcript) there. The answer files expect the ISO in the VM's first DVD drive, `D:`, which is what `ozo-lab-create-vms` sets up.
+
+## The lab network
+|Item|Value|
+|----|-----|
+|Hyper-V switch|`OZO Lab NAT` (or `OZO AD Lab NAT` on a host prepared for a 1.x lab)|
+|Host address (the lab's gateway)|`172.16.1.1/24`|
+|Domain controller|`dc.contoso.com`, `172.16.1.2`, static|
+|DHCP pool, served by the domain controller|`172.16.1.101` to `172.16.1.254`; `.1` to `.100` are left for static addresses|
+|Domain|`contoso.com` (NetBIOS name `CONTOSO`)|
+|Time zone, language and keyboard|UTC, English (United States), US keyboard|
+
+The client gets its address from the domain controller's DHCP server, so it has no network until the domain controller is running.
+
+## What the domain controller build does
+During Windows Setup, the specialize script sets the static address, installs Active Directory Domain Services, DHCP, DFS Namespaces, DFS Replication, File Server Resource Manager and the management tools, and installs the pinned NuGet package provider.
+
+At logon, the oobeSystem script runs in two stages, with a restart after each:
+
+1. **First stage:** enables Remote Desktop, sets the execution policy to `RemoteSigned`, installs the pinned PowerShell Gallery modules and scripts, runs the OZO Windows Event Log Provider setup (only if its signature checks out), and creates the `contoso.com` forest.
+2. **Second stage:** adds the reverse lookup zone, authorizes and configures DHCP, creates the `Domain Groups` and `Domain Users` organizational units and moves the default groups and users into them, creates the `C:\Share` folder and SMB share, adds the `\\contoso.com\Share` DFS namespace, and sets the time source.
+
+Every step checks first, so a stage can safely run again. A stage that fails doesn't restart the domain controller; it runs again at the next logon, up to three times. After the third failure it stops retrying. To finish by hand, read the logs in `C:\ProgramData\OZO AD Lab`, fix the cause, delete that stage's `stage-<n>-attempts.txt` file there, and run `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.ps1` as Administrator.
+
+### The domain controller's time source
+The domain controller is the time source for the whole domain. The second stage points it at public Network Time Protocol (NTP) servers (`time.windows.com`, `0.pool.ntp.org` and `1.pool.ntp.org`), so the domain doesn't follow the host's clock, and turns off the Hyper-V time provider.
+
+It first checks that NTP gets out through the host's NAT. If it doesn't, the domain controller keeps the Hyper-V host as its time source. If the change fails part-way, the script turns the Hyper-V provider back on. Either way, the stage never fails over the time source: problems are logged as warnings.
+
+### Pinned software
+Everything installed from the PowerShell Gallery is pinned to an exact version, and the OZO Windows Event Log Provider setup script runs only if it has a valid signature from the maintainer's code-signing certificates. On the domain controller, a bad signature fails the stage, which is then retried.
+
+|Item|Version|Installed on|
+|----|-------|------------|
+|NuGet package provider|2.8.5.208|Both|
+|DSACL|1.0.0|Domain controller|
+|ImportExcel|7.8.10|Domain controller|
+|NTFSSecurity|4.2.6|Domain controller|
+|OZO|1.8.0|Both|
+|OZOAD|1.0.0|Domain controller|
+|OZOFiles|1.1.0|Domain controller|
+|OZOLogger|1.1.0|Both|
+|ozo-ad-manage-delegations|0.0.1|Domain controller|
+|ozo-ad-manage-directory-objects|0.0.1|Domain controller|
+|ozo-windows-event-log-provider-setup|1.0.1|Both|
+
+## What the client build does
+Windows Setup joins the client to `contoso.com` and lets Setup choose the computer name, so you can install any number of clients from the same ISO. At the first logon, the oobeSystem script:
+
+1. enables Remote Desktop and sets the first-logon policies (see the next section);
+2. waits up to 45 minutes for the domain controller, renewing its DHCP lease while it has no address;
+3. joins the domain, if Windows Setup's join didn't work (it fails without a message when the domain controller isn't ready yet);
+4. installs the pinned NuGet provider, the OZO and OZOLogger modules and the event log provider setup script, and runs that script only if its signature checks out;
+5. shows a restart message and restarts.
+
+The client has no retry: a failed step is logged, and the build carries on.
+
+### First-logon policies
+The client sets three policies for every account that signs in later, so a new lab user goes straight to the desktop:
+
+- no privacy settings page at first sign-in;
+- no first sign-in animation;
+- no Microsoft Edge first-run pages.
+
+## Installing the VMs
+### Start order
+Start the domain controller first, or start both VMs together. The client waits up to 45 minutes for the domain controller to answer, so it doesn't matter which one finishes installing first.
+
+The first time each VM starts from its ISO, Windows Setup shows "Press any key to boot from CD or DVD"; press a key in the VM's console window within a few seconds, or the VM won't start the installation.
+
+### The client's restart message
+When its build finishes, the client shows one of two messages before it restarts:
+
+- **"... this computer joined contoso.com. Restarting in 60 seconds."** Everything worked; the client restarts in one minute.
+- **"... this computer did NOT join contoso.com. ..."** The client restarts in ten minutes, which gives you time to read the message. To stop the restart, run `shutdown /a`. The log, `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`, says what went wrong.
+
+If either message says "finished with errors", a later step failed; the log says which.
+
+If the client didn't join, start the domain controller and wait until its setup finishes. Then, on the client, run this in an elevated PowerShell session:
+
+```powershell
+Add-Computer -DomainName contoso.com -Credential CONTOSO\Administrator -Restart
+```
+
+### Signing in to the client
+After the client restarts, the sign-in screen offers the local Administrator account, which Windows Setup used to build it. Choose **Other user** instead, and sign in as `CONTOSO\Administrator` or as one of the lab users.
+
+### Adding the lab's users, groups and delegations
+The builds create the domain, but not the lab's users, groups and delegations. To add them, sign in to the domain controller as `CONTOSO\Administrator` and run, in an elevated PowerShell session:
+
+```powershell
+ozo-ad-manage-directory-objects.ps1 -Configuration "C:\ProgramData\OZO AD Lab\ozo-ad-lab-configuration.json"
+ozo-ad-manage-delegations.ps1 -Configuration "C:\ProgramData\OZO AD Lab\ozo-ad-lab-configuration.json"
+```
+
+[Part III: Install the VMs](https://onezeroone.dev/ozo-lab-part-iii-install-the-vms/) describes this step.
+
+### Optional: management tools on the client
+To manage Active Directory from the client, you can add the Remote Server Administration Tools (RSAT) for Active Directory. In an elevated PowerShell session on the client, run:
+
+```powershell
+Get-WindowsCapability -Online -Name Rsat.ActiveDirectory* | Add-WindowsCapability -Online
+```
+
+This command hasn't been tested in the lab yet.
+
+## Windows System Image Manager catalogs
+Releases before 2.0.0 included two Windows System Image Manager (Windows SIM) catalog files (`.clg`) in the `WIM` folders. They were generated from Microsoft's installation images, so they're no longer shipped. If you edit the answer files with Windows SIM, it offers to create the catalog the first time you open each Windows image; let it.
+
+## Upgrading from a 1.x lab
+Version 2.0.0 changes so much that a lab built from a 1.x release may need to start from the beginning. In particular:
+
+- The tools that use this release have new names: `ozo-lab-implement-prerequisites` replaces both earlier prerequisites scripts, and `ozo-lab-create-vms -AD` replaces `ozo-ad-lab-create-vms`.
+- The release is extracted to `C:\ozo-lab`, not `C:\ozo-ad-lab`.
+- The lab switch is named `OZO Lab NAT`. A host with the earlier `OZO AD Lab NAT` switch keeps working, because the new scripts find and use it.
+- Both custom ISOs must be rebuilt from this release to get its fixes. VMs built from 1.x ISOs don't change; rebuild them to get the new behaviour.
+
+## Running the tests
+The tests are static: they read the answer files, the build scripts and the configuration file, and check them without running anything. They don't need Hyper-V, a lab VM or a network. They use [Pester](https://pester.dev) 5.5 or later and [PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview). From the repository root, run them in both PowerShell 7 and Windows PowerShell 5.1:
 
 ```powershell
 pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-Tests.ps1
 ```
+
+The tests can't show how the builds behave in a real VM; only building the lab does that.
+
+## Changelog
+See [the OZO Lab change log](CHANGELOG.md).
+
+## License
+Copyright (C) 2025-2026 Andy Lievertz.
+
+The files in this repository are free software, released under the [GNU General Public License, version 2](LICENSE) only (SPDX: `GPL-2.0-only`). They come with no warranty, to the extent permitted by law; see sections 11 and 12 of the licence.
+
+The Windows installation media and evaluation software that the lab is built from aren't part of this repository. They come from Microsoft, under Microsoft's own licence terms, which this licence doesn't change. Among other things, those terms say that you may not use evaluation software in a production environment or after its evaluation period ends: 180 days for Windows Server 2025 and 90 days for Windows 11 Enterprise. Rebuild the lab for testing as often as you need, but not just to keep using the evaluation software past its evaluation period.
+
+The answer files accept Microsoft's licence terms during Windows Setup (`AcceptEula` and `HideEULAPage`), so Setup doesn't show them. By installing the lab VMs, you accept those terms. To read them in an installed VM, run `winver` and select *Microsoft Software License Terms*.
+
+The custom ISOs contain Microsoft's evaluation software, so the same terms apply to them. Hand them only to people building the lab for the same organisation as you; anyone else should download the evaluation ISOs and build their own. Don't publish them, and see the [ozo-ad-lab-customize-isos README](https://github.com/onezeroone-dev/OZO-AD-Lab-Customize-ISOs#hand-over-the-custom-isos) before you hand them to anyone.
+
+## Trademarks
+Active Directory, Hyper-V, Microsoft Edge, PowerShell, Windows and Windows Server are trademarks of the Microsoft group of companies. GitHub is a trademark of GitHub, Inc. Claude and Claude Code are trademarks of Anthropic. This project isn't affiliated with, sponsored by or endorsed by any of these organisations; their names are used only to identify the software that the lab works with or was built with.
+
+Contoso is a fictitious company that Microsoft uses in its documentation. The lab uses `contoso.com` only as the name of its isolated test domain.
+
+## Acknowledgements
+Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.
+
+This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts and fixes), Linny (server build review and fixes, and the static tests), PaulBlart (security review), Dinny (client build and operator-experience review), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test review). The consultant and the agents are all Claude, run with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.

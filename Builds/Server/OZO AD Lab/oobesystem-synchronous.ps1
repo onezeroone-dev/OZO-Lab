@@ -1,8 +1,11 @@
 #Requires -RunAsAdministrator
-# Configures the domain controller in two stages. Windows Setup runs this script at the first logon (FirstLogonCommands); the scheduled task
-# it registers runs it again at each later logon until the second stage finishes. The stage is chosen from the machine's domain role and
-# from marker files, not from the transcript, and every step checks before it changes anything, so a rerun after a failed or repeated boot
-# is safe. A failed stage leaves the task in place (no restart) and is retried at the next logon, at most $MaxAttempts times.
+
+<#
+    .SYNOPSIS
+    Configures the lab domain controller in two stages, at logon.
+    .DESCRIPTION
+    Windows Setup runs this script at the first logon (FirstLogonCommands); the scheduled task it registers runs it again at each later logon until the second stage finishes. The stage is chosen from the computer's domain role and from marker files, not from the transcript, and every step checks before it changes anything, so a rerun after a failed or repeated boot is safe. A failed stage leaves the task in place (no restart) and is retried at the next logon, at most $MaxAttempts times.
+#>
 
 # Parameters
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Write-Host output goes to the transcript, which is this build''s log; the functions must not write to the pipeline.')]
@@ -11,13 +14,13 @@ Param ()
 
 # Stop on any error, so a failed step fails its stage instead of being skipped
 $ErrorActionPreference = "Stop"
-# Paths, names and limits
+# Set the paths, names and limits
 $LabDir           = "C:\ProgramData\OZO AD Lab"
 $TaskName         = "OZO AD Lab OOBE System Second Boot"
 $ForestMarker     = Join-Path -Path $LabDir -ChildPath "stage-1-forest-installed.done"
 $ConfiguredMarker = Join-Path -Path $LabDir -ChildPath "stage-2-configured.done"
 $MaxAttempts      = 3
-# Pinned PowerShell Gallery versions (see PaulBlart M2). Bump deliberately and test; never float. NTFSSecurity stays on 4.2.6 until 5.0.0 is reviewed.
+# Set the pinned PowerShell Gallery versions; bump them deliberately and test, never float, and keep NTFSSecurity on 4.2.6 until 5.0.0 is reviewed
 $GalleryModules = [Ordered]@{
     "DSACL"        = "1.0.0"
     "ImportExcel"  = "7.8.10"
@@ -32,242 +35,336 @@ $GalleryScripts = [Ordered]@{
     "ozo-ad-manage-directory-objects"      = "0.0.1"
     "ozo-windows-event-log-provider-setup" = "1.0.1"
 }
-# Code-signing certificates allowed to sign the scripts this build runs (subject and issuer must both match)
+# Set the code-signing certificates allowed to sign the scripts this build runs; subject and issuer must both match
 $AllowedSigners = @(
     @{ Subject = "CN=Lievertz Andrew Hubert, O=Lievertz Andrew Hubert, S=Colorado, C=US"; Issuer = "CN=Sectigo Public Code Signing CA R36, O=Sectigo Limited, C=GB" },
     @{ Subject = "CN=Andrew Lievertz, O=Andrew Lievertz, L=Denver, S=Colorado, C=US"; Issuer = "CN=SSL.com Code Signing Intermediate CA RSA R1, O=SSL Corp, L=Houston, S=Texas, C=US" }
 )
 
 # FUNCTIONS
+# Install-OZOLabGalleryItem function
 Function Install-OZOLabGalleryItem {
     # Installs one pinned module or script from the PowerShell Gallery, unless that exact version is already installed
+    # Parameters
     Param (
         [Parameter(Mandatory = $true)][ValidateSet("Module", "Script")][String]$Type,
         [Parameter(Mandatory = $true)][String]$Name,
         [Parameter(Mandatory = $true)][String]$Version
     )
+    # Determine if the item is a module
     If ($Type -eq "Module") {
+        # Item is a module; determine if that exact version is already installed
         If ($null -ne (Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -eq [Version]$Version })) {
+            # Version is installed; say so
             Write-Host ("Module " + $Name + " " + $Version + " is already installed.")
         } Else {
+            # Version is not installed; install it
             Install-Module -Name $Name -RequiredVersion $Version -Repository "PSGallery" -Force
         }
     } Else {
+        # Item is a script; determine if that exact version is already installed
         If ($null -ne (Get-InstalledScript -Name $Name -RequiredVersion $Version -ErrorAction SilentlyContinue)) {
+            # Version is installed; say so
             Write-Host ("Script " + $Name + " " + $Version + " is already installed.")
         } Else {
+            # Version is not installed; install it
             Install-Script -Name $Name -RequiredVersion $Version -Repository "PSGallery" -Force
         }
     }
 }
 
+# Test-OZOLabSignature function
 Function Test-OZOLabSignature {
     # Returns $true only when the file has a valid Authenticode signature from an allowed signer
+    # Parameters
     Param ([Parameter(Mandatory = $true)][String]$Path)
+    # Determine if the file is missing
     If ((Test-Path -LiteralPath $Path -PathType Leaf) -eq $false) {
+        # File is missing; warn and return false
         Write-Warning -Message ($Path + " doesn't exist.")
         Return $false
     }
+    # Get the signature
     $Signature = Get-AuthenticodeSignature -FilePath $Path
+    # Determine if the signature is not valid
     If ($Signature.Status -ne "Valid") {
+        # Signature is not valid; warn and return false
         Write-Warning -Message ("Signature status for " + $Path + " is " + $Signature.Status + ".")
         Return $false
     }
+    # Iterate over the allowed signers
     ForEach ($Signer in $AllowedSigners) {
+        # Determine if the subject and issuer match this signer
         If ($Signature.SignerCertificate.Subject -ceq $Signer.Subject -and $Signature.SignerCertificate.Issuer -ceq $Signer.Issuer) {
+            # Signer is allowed; return true
             Return $true
         }
     }
+    # No signer matches; warn and return false
     Write-Warning -Message ("Signer " + $Signature.SignerCertificate.Subject + " (issuer " + $Signature.SignerCertificate.Issuer + ") is not on the allowlist.")
     Return $false
 }
 
+# Remove-OZOLabUnpinnedModule function
 Function Remove-OZOLabUnpinnedModule {
-    # Removes any other version of a pinned module that PowerShellGet installed (for example the latest version, pulled in as an unversioned
-    # dependency of a pinned script), so the scripts this build runs load the pinned version; returns the names of installed modules that
-    # aren't pinned at all
+    # Removes any other version of a pinned module that PowerShellGet installed, such as the latest version pulled in as an unversioned dependency of a pinned script, so the build loads the pinned version; returns the names of installed modules that aren't pinned at all
+    # Iterate over the pinned modules; remove every other version that PowerShellGet installed
     ForEach ($Name in $GalleryModules.Keys) {
         Get-InstalledModule -Name $Name -AllVersions -ErrorAction SilentlyContinue | Where-Object { [Version][String]$_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object {
             Write-Warning -Message ("Removing unpinned version " + $_.Version + " of " + $Name + ".")
             Uninstall-Module -Name $Name -RequiredVersion $_.Version -Force
         }
-        # Warn about any other version that PowerShellGet can't remove (installed some other way)
+        # Warn about any other version that PowerShellGet can't remove, because it was installed some other way
         Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object { Write-Warning -Message ("Unpinned version " + $_.Version + " of " + $Name + " is installed at " + $_.ModuleBase + ".") }
     }
     # Return the names of modules PowerShellGet installed that aren't in the pin table: dependencies that an unpinned version pulled in
     Return @(Get-InstalledModule -ErrorAction SilentlyContinue | Where-Object { @($GalleryModules.Keys) -notcontains $_.Name } | ForEach-Object { [String]$_.Name } | Sort-Object -Unique)
 }
 
+# Invoke-OZOLabW32tm function
 Function Invoke-OZOLabW32tm {
     # Runs w32tm.exe and returns its exit code and output lines; errors from it must not stop the stage, so the preference is local
+    # Parameters
     Param ([Parameter(Mandatory = $true)][String[]]$Arguments)
+    # Let w32tm.exe errors through without stopping the stage
     $ErrorActionPreference = "Continue"
+    # Run w32tm.exe and collect its output as text
     $Output = @(& w32tm.exe @Arguments 2>&1 | ForEach-Object { [String]$_ })
+    # Return the exit code and output
     Return [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Output = $Output }
 }
 
+# Set-OZOLabTimeSource function
 Function Set-OZOLabTimeSource {
-    # Makes the DC (the forest root PDC emulator) take its time from public NTP servers instead of the Hyper-V host, so the domain's time
-    # doesn't follow the host's clock. If NTP can't get out through the host's NAT, the Hyper-V provider stays on, so the DC keeps a working
-    # time source. A rerun with everything already set changes nothing.
+    # Makes the DC (the forest root PDC emulator) take its time from public NTP servers instead of the Hyper-V host; if NTP can't get out through the host's NAT, the Hyper-V provider stays on, and a rerun with everything already set changes nothing
+    # Set the provider key and peer list, and read the time service parameters
     $ProviderKey = "HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\VMICTimeProvider"
     $PeerList = "time.windows.com,0x8 0.pool.ntp.org,0x8 1.pool.ntp.org,0x8"
     $Parameters = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters"
     # Determine if the DC already uses the NTP servers and the Hyper-V provider is off
     If ([Int32](Get-ItemProperty -Path $ProviderKey).Enabled -eq 0 -and [String]$Parameters.NtpServer -eq $PeerList -and [String]$Parameters.Type -eq "NTP") {
+        # DC already uses the NTP servers; say so and return
         Write-Host "The DC already takes its time from the NTP servers."
         Return
     }
-    # Determine if NTP gets out: w32tm /stripchart prints "<time>, <offset>s" for each answer and "<time>, error: ..." otherwise. The pattern
-    # assumes "." as the decimal separator; under a locale that prints "," the check finds no answer, and the DC safely keeps the Hyper-V provider
+    # Run a three-sample stripchart, which prints "<time>, <offset>s" for each answer and "<time>, error: ..." otherwise
     $Check = Invoke-OZOLabW32tm -Arguments @("/stripchart", "/computer:time.windows.com", "/samples:3", "/dataonly")
+    # Determine if NTP doesn't get out; the pattern assumes "." as the decimal separator, so under a locale that prints "," no answer is found and the DC safely keeps the Hyper-V provider
     If ($Check.ExitCode -ne 0 -or @($Check.Output | Where-Object { $_ -match ',\s*[+-]\d+(\.\d+)?s\s*$' }).Count -eq 0) {
+        # NTP doesn't get out; warn, and keep the Hyper-V host as the time source
         Write-Warning -Message ("NTP doesn't get out through the host's NAT (w32tm /stripchart exit code " + $Check.ExitCode + "), so the DC keeps the Hyper-V host as its time source. Output: " + ($Check.Output -join " "))
-        Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
+        # Try to make sure the Hyper-V provider is on; the stage never fails over the time source, so a failure here only warns
+        Try {
+            Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
+            # Success
+        } Catch {
+            # Failure; warn
+            Write-Warning -Message ("Unable to turn the Hyper-V time provider on (" + $_.Exception.Message + "); check the time service on the DC.")
+        }
+        # Return
         Return
     }
-    # Turn the Hyper-V provider off, point the time service at the NTP servers and restart it; if that fails, turn the provider back on
+    # Try to turn the Hyper-V provider off, point the time service at the NTP servers and restart it; if that fails, turn the provider back on
     Try {
         Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 0 -Type DWord
         $Config = Invoke-OZOLabW32tm -Arguments @("/config", ("/manualpeerlist:" + $PeerList), "/syncfromflags:manual", "/reliable:yes", "/update")
+        # Determine if w32tm /config failed; throw
         If ($Config.ExitCode -ne 0) { Throw ("w32tm /config failed with " + $Config.ExitCode + ": " + ($Config.Output -join " ")) }
         Restart-Service -Name "w32time"
+        # Success
     } Catch {
+        # Failure; warn, and turn the Hyper-V provider back on
         Write-Warning -Message ("Unable to switch the DC to the NTP servers (" + $_.Exception.Message + "); turning the Hyper-V time provider back on.")
-        # Try to turn the provider back on; the stage never fails over the time source, so a failure here is only a warning
+        # Try to turn the provider back on; the stage never fails over the time source, so a failure here only warns
         Try {
             Set-ItemProperty -Path $ProviderKey -Name "Enabled" -Value 1 -Type DWord
             Restart-Service -Name "w32time"
+            # Success
         } Catch {
+            # Failure; warn
             Write-Warning -Message ("Unable to turn the Hyper-V time provider back on (" + $_.Exception.Message + "); check the time service on the DC.")
         }
+        # Return
         Return
     }
-    # Resynchronize; right after the service restarts this can fail for a moment, so a failure only warns and keeps the good configuration
+    # Resynchronize; just after the service restarts this can fail for a moment, so a failure only warns and keeps the good configuration
     $Resync = Invoke-OZOLabW32tm -Arguments @("/resync", "/rediscover")
+    # Determine if the resync failed
     If ($Resync.ExitCode -ne 0) {
+        # Resync failed; warn
         Write-Warning -Message ("w32tm /resync failed with " + $Resync.ExitCode + " (" + ($Resync.Output -join " ") + "); the time service will synchronize on its own schedule.")
     }
+    # Say where the DC now takes its time from
     Write-Host ("The DC now takes its time from " + $PeerList + ".")
 }
 
+# Step-OZOLabAttempt function
 Function Step-OZOLabAttempt {
     # Counts attempts at a stage; once the limit is passed, removes the scheduled task so the stage stops retrying, and throws
+    # Parameters
     Param ([Parameter(Mandatory = $true)][String]$Stage)
+    # Set the counter path and the first attempt
     $CounterPath = Join-Path -Path $LabDir -ChildPath ("stage-" + $Stage + "-attempts.txt")
     [Int32]$Attempt = 1
+    # Determine if an earlier attempt was counted
     If (Test-Path -LiteralPath $CounterPath -PathType Leaf) {
-        $Attempt = [Int32](Get-Content -LiteralPath $CounterPath -TotalCount 1) + 1
+        # Earlier attempt counted; read the count, where an empty file counts as 0, as before
+        [String]$Content = Get-Content -LiteralPath $CounterPath -TotalCount 1
+        [Int32]$Counted = 0
+        # Determine if the counter holds something other than a whole number
+        If ([String]::IsNullOrWhiteSpace($Content) -eq $false -And [Int32]::TryParse($Content, [Ref]$Counted) -eq $false) {
+            # Counter is unreadable; treat the limit as reached, so the task is removed instead of failing here at every logon
+            $Counted = $MaxAttempts
+        }
+        # Add one
+        $Attempt = $Counted + 1
     }
+    # Save the attempt count
     Set-Content -LiteralPath $CounterPath -Value $Attempt
+    # Determine if the attempt limit is passed
     If ($Attempt -gt $MaxAttempts) {
+        # Limit passed; remove the task so the stage stops retrying, and throw
         Unregister-OZOLabTask
         Throw ("Stage " + $Stage + " has failed " + $MaxAttempts + " times; stopped retrying. Read the transcripts in " + $LabDir + ", fix the cause, delete " + $CounterPath + " and run this script again by hand.")
     }
+    # Log the attempt
     Write-Host ("Stage " + $Stage + ", attempt " + $Attempt + " of " + $MaxAttempts + ".")
 }
 
+# Register-OZOLabTask function
 Function Register-OZOLabTask {
     # Registers the task that reruns this script at logon, as the current (Administrator) user with full rights
+    # Create the action that runs this script with Windows PowerShell
     $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path -Path $LabDir -ChildPath "oobesystem-synchronous.ps1") + '"')
+    # Register the at-logon task with full rights, replacing any earlier one
     Register-ScheduledTask -TaskName $TaskName -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Action $Action -RunLevel Highest -Force | Out-Null
 }
 
+# Unregister-OZOLabTask function
 Function Unregister-OZOLabTask {
     # Removes the task, if it exists
+    # Determine if the task exists
     If ($null -ne (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
+        # Task exists; remove it
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
 }
 
+# Wait-OZOLabADWS function
 Function Wait-OZOLabADWS {
     # Waits for Active Directory Web Services to answer, because the AD cmdlets fail until it does
+    # Parameters
     Param ([Int32]$TimeoutMinutes = 15)
+    # Set the deadline
     $Deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    # Iterate until ADWS answers or the deadline passes
     Do {
+        # Try to read the domain
         Try {
             Get-ADDomain -Identity "contoso.com" -ErrorAction Stop | Out-Null
+            # Success; say so and return
             Write-Host "Active Directory Web Services is answering."
             Return
         } Catch {
+            # Failure; wait and try again
             Write-Host "Waiting for Active Directory Web Services..."
             Start-Sleep -Seconds 15
         }
     } While ((Get-Date) -lt $Deadline)
+    # Deadline passed; throw
     Throw ("Active Directory Web Services didn't answer within " + $TimeoutMinutes + " minutes.")
 }
 
+# Invoke-OZOLabFirstBoot function
 Function Invoke-OZOLabFirstBoot {
     # First stage: base settings, pinned Gallery installs, the event log provider and the forest
+    # Count this attempt
     Step-OZOLabAttempt -Stage "1"
     # Register the rerun task first, so a failure below is retried at the next logon
     Register-OZOLabTask
     # Enable Remote Desktop
     Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
     Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
-    # Disable new network window
+    # Disable the new network window
     & cmd.exe /c reg add "HKLM\System\CurrentControlSet\Control\Network\NewNetworkWindowOff" /f
-    # Set Execution Policy; PowerShell reports an error because this process runs with -ExecutionPolicy Bypass, so check the result instead
+    # Set the execution policy; PowerShell reports an error because this process runs with -ExecutionPolicy Bypass, so catch it and check the result instead
     Try { Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope LocalMachine -Force } Catch { Write-Host ("Set-ExecutionPolicy reported: " + $_.Exception.Message) }
+    # Determine if the execution policy isn't RemoteSigned; throw
     If ((Get-ExecutionPolicy -Scope LocalMachine) -ne "RemoteSigned") { Throw "The LocalMachine execution policy isn't RemoteSigned." }
-    # Install the pinned modules, then the pinned scripts (their module dependencies are then already present)
+    # Iterate over the pinned modules, then the pinned scripts, installing each; the scripts' module dependencies are then already present
     ForEach ($Name in $GalleryModules.Keys) { Install-OZOLabGalleryItem -Type "Module" -Name $Name -Version $GalleryModules[$Name] }
     ForEach ($Name in $GalleryScripts.Keys) { Install-OZOLabGalleryItem -Type "Script" -Name $Name -Version $GalleryScripts[$Name] }
-    # Remove any other version of a pinned module (for example one pulled in as an unversioned dependency of a pinned script), and stop if a
-    # module outside the pin table was installed, so the stage is retried rather than run with unreviewed code
+    # Remove any other version of a pinned module, and throw if a module outside the pin table was installed, so the stage is retried rather than run with unreviewed code
     $Unpinned = @(Remove-OZOLabUnpinnedModule)
     If ($Unpinned.Count -gt 0) { Throw ("Modules that aren't pinned were installed: " + ($Unpinned -join ", ") + ". Review them, then pin them in this script or remove them.") }
     # Run the OZO Windows Event Log Provider setup script, only if its signature checks out, in its own process
     $EventLogSetupPath = Join-Path -Path $Env:ProgramFiles -ChildPath "WindowsPowerShell\Scripts\ozo-windows-event-log-provider-setup.ps1"
+    # Determine if the signature doesn't check out
     If ((Test-OZOLabSignature -Path $EventLogSetupPath) -eq $false) {
+        # Signature doesn't check out; throw
         Throw ("Refusing to run " + $EventLogSetupPath + ": its signature isn't valid or its signer isn't allowed.")
     }
+    # Signature checks out; run the setup script in its own process
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $EventLogSetupPath
+    # Determine if the setup script failed; warn only
     If ($LASTEXITCODE -ne 0) { Write-Warning -Message ("The event log provider setup script exited with " + $LASTEXITCODE + ".") }
     # Import the ADDSDeployment module
     Import-Module ADDSDeployment
-    # Install the Active Directory Forest
+    # Install the Active Directory forest
     $Result = Install-ADDSForest -DomainName "contoso.com" -SafeModeAdministratorPassword (ConvertTo-SecureString -AsPlainText -String 'OZOADL@b$ecurePassw0rd' -Force) -DomainMode 7 -DomainNetbiosName "CONTOSO" -ForestMode 7 -InstallDns -NoRebootOnCompletion -Force
+    # Determine if the forest installation didn't succeed; throw
     If ([String]$Result.Status -ne "Success") { Throw ("Install-ADDSForest did not succeed: " + $Result.Message) }
     # Record that the forest is installed, so a rerun before the restart doesn't try again
     New-Item -Path $ForestMarker -ItemType File -Force | Out-Null
 }
 
+# Invoke-OZOLabSecondBoot function
 Function Invoke-OZOLabSecondBoot {
     # Second stage: DNS, DHCP, default OUs, the share and the DFS namespace
+    # Count this attempt
     Step-OZOLabAttempt -Stage "2"
-    # Wait for ADWS, then import the ActiveDirectory module
+    # Import the ActiveDirectory module, then wait for ADWS
     Import-Module ActiveDirectory
     Wait-OZOLabADWS
-    # Add DNS server reverse lookup zone
+    # Determine if the reverse lookup zone is missing
     If ($null -eq (Get-DnsServerZone -Name "1.16.172.in-addr.arpa" -ErrorAction SilentlyContinue)) {
+        # Zone is missing; add it
         Add-DnsServerPrimaryZone -NetworkID "172.16.1.0/24" -ReplicationScope "Forest"
     }
     # Add DHCP security groups
     & netsh dhcp add securitygroups
-    # Authorize the DHCP server in AD
+    # Determine if the DHCP server isn't authorized in AD
     If ($null -eq (Get-DhcpServerInDC | Where-Object { [String]$_.IPAddress -eq "172.16.1.2" })) {
+        # Server isn't authorized; authorize it
         Add-DhcpServerInDC -DnsName "dc.contoso.com" -IPAddress "172.16.1.2"
     }
+    # Tell Server Manager that the DHCP role is configured
     Set-ItemProperty -Path "registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\ServerManager\Roles\12" -Name ConfigurationState -Value 2
     # Start DHCP later at boot, so AD can confirm its authorization first (the cold-start race)
     & sc.exe config DHCPServer start= delayed-auto
+    # Determine if sc.exe failed; throw
     If ($LASTEXITCODE -ne 0) { Throw ("sc.exe config DHCPServer failed with " + $LASTEXITCODE + ".") }
     # Set DHCP Server v4 DNS settings
     Set-DhcpServerv4DnsSetting -ComputerName "dc.contoso.com" -DynamicUpdates "Always" -DeleteDnsRRonLeaseExpiry $True
     # Add the DHCP Server v4 scope; the pool is 172.16.1.101-254, leaving .1-.100 for static addresses
     $Scope = Get-DhcpServerv4Scope -ScopeId "172.16.1.0" -ErrorAction SilentlyContinue
+    # Determine if the scope is missing
     If ($null -eq $Scope) {
+        # Scope is missing; add it
         Add-DhcpServerv4Scope -Name "Clients" -StartRange "172.16.1.101" -EndRange "172.16.1.254" -SubnetMask "255.255.255.0" -State Active
+    # ElseIf determine if the scope's range differs
     } ElseIf ([String]$Scope.StartRange -ne "172.16.1.101" -or [String]$Scope.EndRange -ne "172.16.1.254") {
+        # Range differs; correct it
         Set-DhcpServerv4Scope -ScopeId "172.16.1.0" -StartRange "172.16.1.101" -EndRange "172.16.1.254"
     }
     # Set DHCP Server v4 scope options
     Set-DhcpServerv4OptionValue -OptionID 3 -Value "172.16.1.1" -ScopeId "172.16.1.0" -ComputerName "dc.contoso.com"
     Set-DhcpServerv4OptionValue -DnsDomain "contoso.com" -DnsServer "172.16.1.2"
-    # Add the Domain Groups and Domain Users OUs
+    # Iterate over the Domain Groups and Domain Users OU names; add each that is missing
     ForEach ($OUName in @("Domain Groups", "Domain Users")) {
+        # Determine if the OU is missing
         If ($null -eq (Get-ADOrganizationalUnit -LDAPFilter ("(ou=" + $OUName + ")") -SearchBase "DC=contoso,DC=com" -SearchScope OneLevel)) {
+            # OU is missing; add it
             New-ADOrganizationalUnit -Name $OUName -Path "DC=contoso,DC=com"
         }
     }
@@ -276,30 +373,35 @@ Function Invoke-OZOLabSecondBoot {
     Get-ADObject -Filter * -SearchBase "CN=Users,DC=contoso,DC=com" -SearchScope OneLevel | Where-Object { $_.ObjectClass.ToLower() -eq "user" } | Move-ADObject -TargetPath "OU=Domain Users,DC=contoso,DC=com"
     # Create the Share folder
     New-Item -Path "C:\Share" -ItemType Directory -Force | Out-Null
-    # Set ACL on the Share folder
+    # Turn off inheritance on the Share folder, keeping the inherited rules as explicit ones
     $acl = Get-Acl -Path "C:\Share"
     $acl.SetAccessRuleProtection($true,$true)
     Set-Acl -Path "C:\Share" -AclObject $acl
     # Import NTFSSecurity module (the pinned version)
     Import-Module -Name NTFSSecurity -RequiredVersion $GalleryModules["NTFSSecurity"]
-    # Remove write NTFS permission for BuiltIn Users on the Share share; on a rerun there may be nothing to remove, so these don't stop the stage
+    # Remove the BUILTIN\Users create and read rights on the Share folder; on a rerun there may be nothing to remove, so these don't stop the stage
     Remove-NTFSAccess -Path "C:\Share" -Account "BUILTIN\Users" -AccessRights CreateDirectories -ErrorAction Continue
     Remove-NTFSAccess -Path "C:\Share" -Account "BUILTIN\Users" -AccessRights CreateFiles -ErrorAction Continue
     Remove-NTFSAccess -Path "C:\Share" -Account "BUILTIN\Users" -AccessRights ReadAndExecute -ErrorAction Continue
-    # Add read permissions for Domain Users and write permissions Domain Administrators on the Share share
+    # Give Domain Users read access and Domain Admins full control on the Share folder
     Add-NTFSAccess -Path "C:\Share" -Account "CONTOSO\Domain Users" -AccessRights "ReadAndExecute" -AccessType "Allow" -AppliesTo "ThisFolderOnly"
     Add-NTFSAccess -Path "C:\Share" -Account "CONTOSO\Domain Admins" -AccessRights "FullControl" -AccessType "Allow" -AppliesTo "ThisFolderSubfoldersAndFiles"
-    # Create the SMB share
+    # Determine if the SMB share is missing
     If ($null -eq (Get-SmbShare -Name "Share" -ErrorAction SilentlyContinue)) {
+        # Share is missing; create it
         New-SmbShare -FolderEnumerationMode "AccessBased" -FullAccess "NT AUTHORITY\Authenticated Users" -Name "Share" -Path "C:\Share" | Out-Null
     }
-    # Make sure DFS Namespaces is installed and running (older ISOs didn't install it), then add the domain-based DFS root
+    # Determine if DFS Namespaces is missing; older ISOs didn't install it
     If ((Get-WindowsFeature -Name FS-DFS-Namespace).Installed -eq $false) {
+        # DFS Namespaces is missing; install it
         Install-WindowsFeature -Name FS-DFS-Namespace -IncludeManagementTools | Out-Null
     }
+    # Make sure the DFS Namespace service starts automatically and is running
     Set-Service -Name Dfs -StartupType Automatic
     Start-Service -Name Dfs
+    # Determine if the domain-based DFS root is missing
     If ($null -eq (Get-DfsnRoot -Path "\\contoso.com\Share" -ErrorAction SilentlyContinue)) {
+        # Root is missing; add it
         New-DfsnRoot -TargetPath "\\dc.contoso.com\Share" -Type "DomainV2" -Path "\\contoso.com\Share" | Out-Null
     }
     # Take the domain's time from public NTP servers rather than the Hyper-V host, if NTP gets out
@@ -309,40 +411,49 @@ Function Invoke-OZOLabSecondBoot {
 }
 
 # MAIN
+# Start the transcript
 Start-Transcript -Path (Join-Path -Path $LabDir -ChildPath "oobesystem-synchronous.log") -Append
+# Control variable; restart only when a stage finished
 [Boolean]$Restart = $false
+# Try to secure the lab folder and run the stage this boot needs
 Try {
     # Only Administrators and SYSTEM may change the lab folder (it holds this script and the stage markers); Users may read it
     & icacls.exe $LabDir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+    # Determine if icacls failed; throw
     If ($LASTEXITCODE -ne 0) { Throw ("icacls failed with " + $LASTEXITCODE + ".") }
-    # DomainRole 4 or 5 means this machine is a domain controller
+    # Get the domain role; 4 or 5 means this computer is a domain controller
     $DomainRole = (Get-CimInstance -ClassName Win32_ComputerSystem).DomainRole
+    # Determine if both stages are done
     If (Test-Path -LiteralPath $ConfiguredMarker -PathType Leaf) {
         # Both stages are done; make sure the task is gone
         Write-Host "The domain controller is already configured; nothing to do."
         Unregister-OZOLabTask
+    # ElseIf determine if the forest was installed since the last boot
     } ElseIf ((Test-Path -LiteralPath $ForestMarker -PathType Leaf) -and ((Get-Item -LiteralPath $ForestMarker).LastWriteTime -gt (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime)) {
-        # The forest was installed since the last boot, so the restart that finishes promotion hasn't happened yet
+        # Forest was installed since the last boot; restart to finish promotion
         Write-Host "The forest is installed; restarting to finish promotion."
         $Restart = $true
+    # ElseIf determine if this computer is a domain controller
     } ElseIf ($DomainRole -ge 4) {
-        # Second boot (or a retry of it)
+        # Computer is a domain controller; run the second stage (or retry it), remove the task and restart
         Invoke-OZOLabSecondBoot
         Unregister-OZOLabTask
         $Restart = $true
     } Else {
-        # First boot (or a retry of it)
+        # Computer isn't a domain controller yet; run the first stage (or retry it) and restart
         Invoke-OZOLabFirstBoot
         $Restart = $true
     }
+    # Success
 } Catch {
-    # A stage failed; don't restart, and leave the task so the stage is retried at the next logon
+    # Failure; don't restart, and leave the task so the stage is retried at the next logon
     Write-Error -Message ("OZO AD Lab configuration failed: " + $_.Exception.Message + " To retry, fix the cause and sign out and in again, or run " + (Join-Path -Path $LabDir -ChildPath "oobesystem-synchronous.ps1") + " as Administrator.") -ErrorAction Continue
 } Finally {
-    # Stop transcript
+    # Stop the transcript
     Stop-Transcript
 }
-# Restart the computer when a stage finished
+# Determine if a stage finished
 If ($Restart -eq $true) {
+    # Stage finished; restart the computer
     Restart-Computer -Force
 }

@@ -9,3 +9,7 @@
 | `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` | 2026-12-04 | The lab as built 2026-09-28, credentials policy, DHCP race | Current |
 | [OZO AD Lab Part I: Introduction](https://onezeroone.dev/active-directory-lab-part-i-introduction/) and the Architecture page | not yet read | The write-up this repo supports; read in M1 | To read |
 | PSScriptAnalyzer 1.25.0 run (default rules) | 2026-12-04 | Baseline: 3 Errors in the server oobeSystem script, others clean | Current |
+- **OZO Lab write-up, renamed** (https://onezeroone.dev/ozo-lab-part-i-introduction/ onwards; checked by the consultant with curl, 2026-12-05). All eight posts have new `ozo-lab-part-*` URLs and titles; the old `active-directory-lab-part-*` URLs give 301.
+- **Windows Server 2025 Retail licence terms** and the Evaluation Center pages (read by Lawra 2026-12-05): no production use and no use after the evaluation period (180 days for Server, 90 for Windows 11 Enterprise); no publishing or transferring except as permitted. Basis of the README's licence paragraphs.
+- **Microsoft Learn, `HideEULAPage`** (read by Lawra 2026-12-05): a supported unattend setting.
+

@@ -8,16 +8,16 @@ The lab build is understood, reviewed, documented to the house standard and cove
 
 Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 
-- [~] **M1: Understand the project**: build phases (windowsPE, specialize, oobeSystem first and second boot), what each script configures, how the configuration JSON is applied, how the release reaches the ISOs. Started 2026-12-04 (first read done). Plan: [plans/ozo-ad-lab-onboarding-plan-1.md](plans/ozo-ad-lab-onboarding-plan-1.md), section (a)
-- [ ] **M2: Initial code review**: Pshelly's review of the build scripts and answer files grouped must fix / should fix / consider, with PSScriptAnalyzer results. Plan section (b)
-- [ ] **M3: Comments and documentation pass with Commela**: house comment style in the build scripts, README and CHANGELOG. Plan section (c)
-- [ ] **M4: Automated test suite**: none exists (critical). Static Pester suite plus an opt-in lab verification set. Plan section (d)
+- [x] **M1: Understand the project**: build phases (windowsPE, specialize, oobeSystem first and second boot), what each script configures, how the configuration JSON is applied, how the release reaches the ISOs. Started 2026-12-04 (first read done). Plan: [plans/ozo-lab-onboarding-plan-1.md](plans/ozo-lab-onboarding-plan-1.md), section (a). Done 2026-12-05 through the phase 1 reviews (M5).
+- [-] **M2: Initial code review**: Pshelly's review of the build scripts and answer files grouped must fix / should fix / consider, with PSScriptAnalyzer results. Plan section (b). Folded into M5, M7 and M8 on 2026-12-05.
+- [-] **M3: Comments and documentation pass with Commela**: house comment style in the build scripts, README and CHANGELOG. Plan section (c). Folded into M9 on 2026-12-05.
+- [-] **M4: Automated test suite**: static Pester suite plus an opt-in lab verification set. Plan section (d). Folded into M7 on 2026-12-05: the static suite exists (`Tests/Invoke-Tests.ps1`). The opt-in lab set wasn't built; the rebuild-day checks in the global STATUS.md cover it by hand.
 
 ## Plan variants
 
 | Plan file | Status | Notes |
 |---|---|---|
-| `plans/ozo-ad-lab-onboarding-plan-1.md` | Draft | Onboarding plan written by Pshelly 2026-12-04; awaiting the human's review |
+| `plans/ozo-lab-onboarding-plan-1.md` | Superseded | Onboarding plan written by Pshelly 2026-12-04 (as `ozo-ad-lab-onboarding-plan-1.md`); never approved, superseded by the OZO Lab rework on 2026-12-05 |
 
 ## OZO Lab rework (from 2026-12-05)
 
@@ -27,6 +27,6 @@ Cross-repo plan and release order: `~/Git/Orchestrator/claude/global-projects/oz
 - [x] **M6: Rename to OZO-Lab.** 2026-12-05, on GitHub and locally.
 - [x] **M7: Server build fixes, M2 pins and signature gate, static suite** (Linny). 2026-12-05; 45/45 static tests on both editions. Unverified in a build.
 - [x] **M8: Client fixes, DC time source and review fixes** (Pshelly; reviewed by Dinny, Linny and PaulBlart). 2026-12-05; static suite 86/86 on both editions. Unverified in a build.
-- [~] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela, Lawra and Contesta's audit and run are next.
+- [~] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela (README, CHANGELOG, comments) and Lawra (licence, terms, SECURITY.md) done 2026-12-05; Dinny redrew the diagram (D9). Contesta's audit and run are next.
 - [ ] **M10: Release v2.0.0.**
 - [ ] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC.

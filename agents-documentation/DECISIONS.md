@@ -14,7 +14,7 @@ supersedes the old one, and note that in the old entry.
 
 - **Decision:** The oobeSystem script picks its stage from marker files and the domain role. A failed stage doesn't restart; the at-logon task stays registered and the stage is retried at the next logon, at most 3 times per stage, then the task is removed. The task isn't unregistered in `finally`. PaulBlart's L8 asked for that, but it would stop the retries; the attempt limit covers the endless-loop risk instead.
 - **Alternatives:** unregister in `finally` (L8 as written); no retry limit; restrict the logon trigger to one user (rejected because promotion turns the local Administrator into `CONTOSO\Administrator`, which could stop the trigger firing).
-- **Why:** Linny's design; the human accepted 3 retries on 2026-12-05. The L8 deviation still needs PaulBlart's OK.
+- **Why:** Linny's design; the human accepted 3 retries on 2026-12-05. PaulBlart accepted the deviation on 2026-12-05 and L8 is closed: the folder ACL stops non-admins changing the script, counters or markers, and the attempt limit replaces the unregister in `finally`. His optional Low robustness item: a non-numeric counter file made the retry loop endless (assigned to Pshelly 2026-12-05).
 - **Revisit if:** PaulBlart objects, or the rebuild shows a stage that needs more attempts.
 
 ## D3: A bad signature stops the server stage but not the client build (2026-12-05)
@@ -53,3 +53,16 @@ supersedes the old one, and note that in the old entry.
 
 - **Decision:** The human turned on immutable releases for the OZO-Lab repo before tagging v2.0.0. A published release, and its tag, can't be changed afterwards.
 - **Why:** PaulBlart L3: `ozo-lab-implement-prerequisites` pins the release tag, so the tag must not move. The script also checks the expected commit.
+
+## D9: Architecture diagram renamed and redrawn (2026-12-05)
+
+- **Decision:** `Media/ozo-ad-lab-architecture.odg` becomes `Media/ozo-lab-architecture.odg`, redrawn by Dinny to show both labs (the AD VMs and the two Linux VMs), the `OZO Lab NAT` switch and the client's DHCP range. The JPG is a new 1200x675 export, `ozo-lab-architecture.jpg`; the old JPG is deleted. `ozo-ad-lab-files.jpg` stays until the human takes a real screenshot of `C:\ozo-lab` (Dinny declined to fake one).
+- **Alternatives:** edit the old drawing (dated clip art, the stale switch name); a 2400x1350 export (sharper, but slower to load in the write-up).
+- **Why:** The human's request: the lab is now "OZO Lab", and the switch name in the old diagram was wrong. The rename was committed in two steps (a plain rename, then the new drawing) so `git log --follow` keeps the history.
+- **Revisit if:** the lab's VMs, switch or address plan change.
+
+## D10: Fictional sample contact (2026-12-05)
+
+- **Decision:** The configuration JSON's sample contact is "Avery Example", `aexample@contoso.com`, `+1-206-555-0100`, replacing "William Gates".
+- **Why:** Lawra (low risk): a famous real person's name at Microsoft's example domain reads as a reference to him, and `555-0100` to `555-0199` is the range reserved for fiction. The human agreed. The same contact in `OZO-AD-Manage-Directory-Objects`' example JSON is left for that repo's next session.
+
