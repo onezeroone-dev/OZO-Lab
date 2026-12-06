@@ -36,18 +36,20 @@ None.
 
 ## Next steps
 
-1. **Release prep** (global STATUS step 1, release order in OVERVIEW.md):
-   set the CHANGELOG date (the `2026-Dec-05` rows are placeholders),
-   squash-merge `development` (the `merge-release` skill), and tag
-   **v2.0.0**. Its commit SHA then goes into
-   `ozo-lab-implement-prerequisites` (step 2a there).
+1. **Build test from the local `development` branch** (global STATUS step 1):
+   the human hand-fills `C:\ozo-lab` from a `git archive` of this branch
+   (commands: Implement-Prerequisites KNOWLEDGE.md, "Build test with a
+   hand-filled lab folder") and rebuilds the AD lab. Checks on the new DC
+   and client are in the global STATUS.md ("Rebuild-day checks"). Close the
+   write-up's DFSN known issue if `Get-DfsnRoot` works.
 2. **The human:** take `Media/ozo-lab-files.jpg` (Explorer, Details view,
    dark theme, of `C:\ozo-lab` after extracting) to replace
    `ozo-ad-lab-files.jpg`. Write-up changes are in
    `~/Git/Orchestrator/claude/global-projects/ozo-lab/WRITEUP-JOURNAL.md`.
-3. **Rebuild the AD lab from scratch.** The human destroys the VMs. Checks
-   on the new DC and client are in the global STATUS.md ("Rebuild-day
-   checks"). Close the write-up's DFSN known issue if `Get-DfsnRoot` works.
+3. **Release** (global STATUS step 3): set the CHANGELOG date (the
+   `2026-Dec-05` rows are placeholders), `merge-release`, tag **v2.0.0**.
+   This repo goes first; its commit SHA then goes into
+   `ozo-lab-implement-prerequisites` (step 2a there).
 
 ## Done but unverified
 
