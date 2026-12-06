@@ -9,3 +9,35 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives:** A dedicated onboarding branch; working on `main`.
 - **Why:** Decided by the human 2026-12-04. The human squash-merges feature branches into `main`.
 - **Revisit if:** The human asks for separate branches per milestone.
+
+## D2: Server second boot uses stage markers and retries a failed stage up to 3 times (2026-12-05)
+
+- **Decision:** The oobeSystem script picks its stage from marker files and the domain role. A failed stage doesn't restart; the at-logon task stays registered and the stage is retried at the next logon, at most 3 times per stage, then the task is removed. The task isn't unregistered in `finally`. PaulBlart's L8 asked for that, but it would stop the retries; the attempt limit covers the endless-loop risk instead.
+- **Alternatives:** unregister in `finally` (L8 as written); no retry limit; restrict the logon trigger to one user (rejected because promotion turns the local Administrator into `CONTOSO\Administrator`, which could stop the trigger firing).
+- **Why:** Linny's design; the human accepted 3 retries on 2026-12-05. The L8 deviation still needs PaulBlart's OK.
+- **Revisit if:** PaulBlart objects, or the rebuild shows a stage that needs more attempts.
+
+## D3: A bad signature stops the server stage but not the client build (2026-12-05)
+
+- **Decision:** On the server, a failed Authenticode check on `ozo-windows-event-log-provider-setup.ps1` throws, so the stage fails and is retried (D2). On the client, which has no retry mechanism, it logs an error, skips the script and the build continues.
+- **Why:** Linny's design. The human accepted it on 2026-12-05 as the best available without a client retry mechanism.
+- **Revisit if:** the client gains stage markers and retries.
+
+## D4: Exact Gallery pins inside the VMs, with OZO 1.8.0 (2026-12-05)
+
+- **Decision:** Every Gallery install in the VMs uses `-RequiredVersion` and `-Repository PSGallery` (the NuGet provider by version only). NTFSSecurity stays at 4.2.6, because 5.0.0 (published 2026-11-12) hasn't been reviewed. OZO is pinned to 1.8.0.
+- **Why:** PaulBlart M2: unpinned installs run as admin at build time. The human published and signed OZO 1.8.0 on 2026-12-05.
+- **Revisit if:** an OZO module is released (bump the tables and rebuild the ISOs), or someone reviews NTFSSecurity 5.x.
+
+## D5: Windows SIM catalogs are no longer shipped (2026-12-05)
+
+- **Decision:** The two `.clg` files are removed from the index and `WIM/*/*.clg` is ignored. History isn't rewritten.
+- **Why:** Lawra's phase 1 finding: the catalogs are generated from Microsoft media. Windows SIM regenerates them on demand.
+- **Revisit if:** Lawra advises a history rewrite.
+
+## D6: The next release is v2.0.0 (2026-12-05)
+
+- **Decision:** The OZO-Lab release that ships the rework is tagged `v2.0.0`, and the new and changed lab scripts were briefly to be 2.0.0 too. Later the same evening the human settled on new scripts at 1.0.0 and updated ones at a minor bump, with only this release at v2.0.0 (global OVERVIEW.md, "Versions, final").
+- **Alternatives:** v1.1.0 (Pshelly's placeholder).
+- **Why:** Decided by the human. The rework changes so much that a major version tells an operator of a 1.x lab (for example one with an `OZO AD Lab NAT` switch) that they may need to start from the beginning.
+- **Revisit if:** never; the tag is pinned by `ozo-lab-implement-prerequisites`.

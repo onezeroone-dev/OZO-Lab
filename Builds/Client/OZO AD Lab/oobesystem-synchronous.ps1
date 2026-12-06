@@ -1,5 +1,110 @@
 #Requires -RunAsAdministrator
+# Configures the lab client at its first logon (FirstLogonCommands, as the local Administrator). It sets the first-logon experience, waits
+# for the domain controller and joins contoso.com if the unattended join didn't, installs the pinned Gallery items, runs the signed event
+# log provider setup, and restarts with a message that says whether the client joined the domain. The client has no retry: a failed step
+# is logged and the build continues.
 
+# Parameters
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Write-Host output goes to the transcript, which is this build''s log; the functions must not write to the pipeline.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'An unattended build step run by Windows Setup at first logon; nobody is there to confirm, and -WhatIf has no meaning here.')]
+Param ()
+
+# Pinned PowerShell Gallery versions (see PaulBlart M2). Bump deliberately and test; never float.
+$GalleryModules = [Ordered]@{
+    "OZO"       = "1.8.0"
+    "OZOLogger" = "1.1.0"
+}
+$GalleryScripts = [Ordered]@{
+    "ozo-windows-event-log-provider-setup" = "1.0.1"
+}
+# Code-signing certificates allowed to sign the scripts this build runs (subject and issuer must both match)
+$AllowedSigners = @(
+    @{ Subject = "CN=Lievertz Andrew Hubert, O=Lievertz Andrew Hubert, S=Colorado, C=US"; Issuer = "CN=Sectigo Public Code Signing CA R36, O=Sectigo Limited, C=GB" },
+    @{ Subject = "CN=Andrew Lievertz, O=Andrew Lievertz, L=Denver, S=Colorado, C=US"; Issuer = "CN=SSL.com Code Signing Intermediate CA RSA R1, O=SSL Corp, L=Houston, S=Texas, C=US" }
+)
+# The lab domain, and how long to wait for its domain controller (it may still be finishing its own setup)
+$DomainName        = "contoso.com"
+$DomainWaitMinutes = 15
+
+# FUNCTIONS
+Function Test-OZOLabSignature {
+    # Returns $true only when the file has a valid Authenticode signature from an allowed signer
+    Param ([Parameter(Mandatory = $true)][String]$Path)
+    If ((Test-Path -LiteralPath $Path -PathType Leaf) -eq $false) {
+        Write-Warning -Message ($Path + " doesn't exist.")
+        Return $false
+    }
+    $Signature = Get-AuthenticodeSignature -FilePath $Path
+    If ($Signature.Status -ne "Valid") {
+        Write-Warning -Message ("Signature status for " + $Path + " is " + $Signature.Status + ".")
+        Return $false
+    }
+    ForEach ($Signer in $AllowedSigners) {
+        If ($Signature.SignerCertificate.Subject -ceq $Signer.Subject -and $Signature.SignerCertificate.Issuer -ceq $Signer.Issuer) {
+            Return $true
+        }
+    }
+    Write-Warning -Message ("Signer " + $Signature.SignerCertificate.Subject + " (issuer " + $Signature.SignerCertificate.Issuer + ") is not on the allowlist.")
+    Return $false
+}
+
+Function Remove-OZOLabUnpinnedModule {
+    # Removes any other version of a pinned module that PowerShellGet installed (for example the latest version, pulled in as an unversioned
+    # dependency of a pinned script), so the scripts this build runs load the pinned version
+    ForEach ($Name in $GalleryModules.Keys) {
+        Get-InstalledModule -Name $Name -AllVersions -ErrorAction SilentlyContinue | Where-Object { [Version][String]$_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object {
+            Write-Warning -Message ("Removing unpinned version " + $_.Version + " of " + $Name + ".")
+            Uninstall-Module -Name $Name -RequiredVersion $_.Version -Force
+        }
+        # Warn about any other version that PowerShellGet can't remove (installed some other way)
+        Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object { Write-Warning -Message ("Unpinned version " + $_.Version + " of " + $Name + " is installed at " + $_.ModuleBase + ".") }
+    }
+}
+
+Function Set-OZOLabRegistryValue {
+    # Sets a DWORD registry value, creating the key if needed, unless it already has that value
+    Param (
+        [Parameter(Mandatory = $true)][String]$Path,
+        [Parameter(Mandatory = $true)][String]$Name,
+        [Parameter(Mandatory = $true)][Int32]$Value
+    )
+    If ((Test-Path -LiteralPath $Path) -eq $false) {
+        New-Item -Path $Path -Force | Out-Null
+    }
+    $Current = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
+    If ($null -eq $Current -or [Int32]$Current.$Name -ne $Value) {
+        Set-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -Type DWord
+    }
+}
+
+Function Test-OZOLabAddress {
+    # Returns $true when an adapter has a usable IPv4 address (not loopback and not 169.254.x.x, which Windows assigns when DHCP doesn't answer)
+    Return (@(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "169.254.*" -and $_.IPAddress -ne "127.0.0.1" }).Count -gt 0)
+}
+
+Function Wait-OZOLabDomainController {
+    # Waits until a domain controller for the lab domain answers, renewing the DHCP lease while the client has no address; returns $true if
+    # one answered before the deadline
+    $Deadline = (Get-Date).AddMinutes($DomainWaitMinutes)
+    Do {
+        # Determine if the client has no usable address yet; the DC is also the DHCP server, so ask again
+        If ((Test-OZOLabAddress) -eq $false) {
+            Write-Host "No DHCP address yet; renewing the lease."
+            & ipconfig.exe /renew | Out-Null
+        }
+        # Ask the domain locator for a domain controller
+        & nltest.exe ("/dsgetdc:" + $DomainName) | Out-Null
+        If ($LASTEXITCODE -eq 0) {
+            Write-Host ("A domain controller for " + $DomainName + " answered.")
+            Return $true
+        }
+        Write-Host ("Waiting for a domain controller for " + $DomainName + "...")
+        Start-Sleep -Seconds 20
+    } While ((Get-Date) -lt $Deadline)
+    Return $false
+}
+
+# MAIN
 # Start transcript
 Start-Transcript -Path "C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log"
 # Enable Remote Desktop
@@ -7,15 +112,56 @@ Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" 
 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
 # Disable New Network Window
 & cmd.exe /c reg add "HKLM\System\CurrentControlSet\Control\Network\NewNetworkWindowOff" /f
-# Install OZO PowerShell module
-Install-Module OZO -Force
-# Install OZOLogger PowerShell module
-Install-Module OZOLogger -Force
-# Install OZO Windows Event Log Provider setup script
-Install-Script ozo-windows-event-log-provider-setup -Force
-# Run OZO Windows Event Log Provider setup script
-& "C:\Program Files\WindowsPowerShell\Scripts\ozo-windows-event-log-provider-setup.ps1"
+# First-logon experience for every account that signs in later: no privacy settings page, no first-logon animation, no Edge first-run pages
+Set-OZOLabRegistryValue -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE" -Name "DisablePrivacyExperience" -Value 1
+Set-OZOLabRegistryValue -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "EnableFirstLogonAnimation" -Value 0
+Set-OZOLabRegistryValue -Path "HKLM:\SOFTWARE\Policies\Microsoft\Edge" -Name "HideFirstRunExperience" -Value 1
+# Wait for the domain controller before anything that needs the network; the DC is the lab's DHCP server, so until it answers there is no
+# address and no internet
+[Boolean]$DomainControllerFound = Wait-OZOLabDomainController
+[Boolean]$Joined = [Boolean](Get-CimInstance -ClassName Win32_ComputerSystem).PartOfDomain
+# Determine if the unattended join (specialize pass) didn't join the domain; it fails silently when the DC isn't ready
+If ($Joined -eq $false) {
+    If ($DomainControllerFound -eq $true) {
+        # Join now; the restart at the end finishes it. The lab password is public by design
+        Try {
+            $Credential = New-Object -TypeName System.Management.Automation.PSCredential -ArgumentList ("CONTOSO\Administrator", (ConvertTo-SecureString -String 'OZOADL@b$ecurePassw0rd' -AsPlainText -Force))
+            Add-Computer -DomainName $DomainName -Credential $Credential -Force -ErrorAction Stop
+            $Joined = $true
+            Write-Host ("Joined " + $DomainName + " with Add-Computer, because the unattended join hadn't.")
+        } Catch {
+            Write-Error -Message ("Unable to join " + $DomainName + ": " + $_.Exception.Message) -ErrorAction Continue
+        }
+    } Else {
+        Write-Error -Message ("No domain controller for " + $DomainName + " answered within " + $DomainWaitMinutes + " minutes, so this client isn't in the domain. Start the domain controller and wait until its setup finishes, then run this in an elevated PowerShell on the client: Add-Computer -DomainName " + $DomainName + " -Credential CONTOSO\Administrator -Restart") -ErrorAction Continue
+    }
+}
+# Install the pinned modules, then the pinned scripts, unless that exact version is already installed
+ForEach ($Name in $GalleryModules.Keys) {
+    If ($null -eq (Get-Module -ListAvailable -Name $Name | Where-Object { $_.Version -eq [Version]$GalleryModules[$Name] })) {
+        Install-Module -Name $Name -RequiredVersion $GalleryModules[$Name] -Repository "PSGallery" -Force
+    }
+}
+ForEach ($Name in $GalleryScripts.Keys) {
+    If ($null -eq (Get-InstalledScript -Name $Name -RequiredVersion $GalleryScripts[$Name] -ErrorAction SilentlyContinue)) {
+        Install-Script -Name $Name -RequiredVersion $GalleryScripts[$Name] -Repository "PSGallery" -Force
+    }
+}
+Remove-OZOLabUnpinnedModule
+# Run the OZO Windows Event Log Provider setup script, only if its signature checks out, in its own process
+$EventLogSetupPath = Join-Path -Path $Env:ProgramFiles -ChildPath "WindowsPowerShell\Scripts\ozo-windows-event-log-provider-setup.ps1"
+If ((Test-OZOLabSignature -Path $EventLogSetupPath) -eq $true) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $EventLogSetupPath
+} Else {
+    Write-Error -Message ("Refusing to run " + $EventLogSetupPath + ": it's missing, its signature isn't valid or its signer isn't allowed.") -ErrorAction Continue
+}
+# Say what happens next, in the transcript and on screen
+[String]$RestartMessage = "OZO AD Lab client setup is finished. Joined " + $DomainName + ": " + $Joined + ". Restarting in 60 seconds."
+Write-Host $RestartMessage
 # Stop transcript
 Stop-Transcript
-# Restart the computer
-Restart-Computer -Force
+# Restart with a visible message; fall back to an immediate restart if shutdown.exe fails
+& shutdown.exe /r /t 60 /c $RestartMessage
+If ($LASTEXITCODE -ne 0) {
+    Restart-Computer -Force
+}

@@ -698,21 +698,6 @@
             ]
         },
         {
-            "Name":"IT AD Delegates",
-            "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
-            "Scope":1,
-            "Groups":[
-                "All DFS Delegates",
-                "All GPO Delegates",
-                "All Groups Delegates",
-                "All People Delegates",
-                "All Servers Delegates",
-                "All Service Accounts Delegates",
-                "All Shares Full Control",
-                "All Workstations Delegates"
-            ]
-        },
-        {
             "Name":"IT Servers Local Administrators",
             "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
             "Scope":1,
@@ -777,6 +762,14 @@
             "Path":"OU=IT,OU=Groups,DC=contoso,DC=com",
             "Scope":1,
             "Groups":[
+                "All DFS Delegates",
+                "All GPO Delegates",
+                "All Groups Delegates",
+                "All People Delegates",
+                "All Servers Delegates",
+                "All Service Accounts Delegates",
+                "All Shares Full Control",
+                "All Workstations Delegates",
                 "IT GPO Delegates",
                 "IT Groups Delegates",
                 "IT People Delegates",

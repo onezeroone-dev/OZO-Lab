@@ -2,57 +2,93 @@
 
 Last handoff: 2026-12-05
 
-Part of the OZO Lab rework (decisions and release order in
-`~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`). This repo will be
-**renamed `OZO-Lab` on GitHub at release time** (release order step 3), not
-before: the frozen Gallery script `ozo-ad-lab-implement-customization-prerequisites`
-finds this repo's zipball folder by the old name. Never create a new repo
-called `OZO-AD-Lab` afterwards, or GitHub's redirect breaks. Shared names
-change to "OZO Lab"; everything inside the AD VMs keeps "AD" (the `OZO AD Lab`
-ISO folder, `C:\ProgramData\OZO AD Lab`, the task name).
+Part of the OZO Lab rework. Decisions and release order are in
+`~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`, and the
+cross-repo next steps are in that folder's `STATUS.md`. This repo was renamed
+from `OZO-AD-Lab` on GitHub and locally on 2026-12-05. Never create a new
+repo called `OZO-AD-Lab`, or GitHub's redirect breaks. Shared names are now
+"OZO Lab". Everything inside the AD VMs keeps "AD": the `OZO AD Lab` ISO
+folder, `C:\ProgramData\OZO AD Lab` and the task name.
 
-Phase 1 read-only reviews were done on 2026-12-05 (Linny: server build; Dinny:
-client build; Commela: docs; Lawra: licensing; Contesta: no tests). Full
-findings: `~/Git/Orchestrator/claude/global-projects/ozo-lab/REWORK-PHASE1-REVIEW.md`.
-Nothing in this repo has changed. There is still no test suite (critical).
+On 2026-12-05 Linny did phase 2 step 2 here:
+- the server build fixes (DFS Namespaces, DHCP pool .101-.254 and delayed
+  start, stage markers with up to 3 retries per stage, ADWS wait, idempotent
+  steps, the "IT AD Delegates" group fix);
+- pinned Gallery installs and an Authenticode gate in both VMs (PaulBlart M2);
+- the `.clg` removal and the `cpi:offlineImage` paths;
+- an M3 security warning in the README;
+- a first static test suite.
+
+The consultant then pinned OZO 1.8.0 in both VM builds. Details:
+[KNOWLEDGE.md](KNOWLEDGE.md), [DECISIONS.md](DECISIONS.md) D2-D6. The next
+OZO-Lab release is **v2.0.0** (D6).
 
 ## Blocker
 
-None. Phase 2 work here waits on the human's choices below.
+None.
 
 ## Next steps
 
-1. Ask the human the open questions below; record answers in DECISIONS.md.
-2. Linny fixes the server build (each is in the review, with line numbers):
-   install `FS-DFS-Namespace` and make `New-DfsnRoot` idempotent (probable
-   cause of the write-up's known issue); DHCP pool to .101-.254 (today .11-.254);
-   DHCP delayed start; stage markers, ADWS wait and idempotent steps; the
-   duplicate "IT AD Delegates" group in the configuration JSON. Confirm the
-   DFSN cause on the next DC boot: `Get-WindowsFeature FS-DFS-Namespace`,
-   `Get-Service Dfs`, `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`.
-3. Pshelly writes the client's domain-join readiness gate and fallback
-   (Dinny's design), and a static Pester suite (JSON, XML and script parse
-   checks; no lab needed).
-4. At the rename: remove the two Windows SIM `.clg` catalogs from `WIM/`
-   (Lawra) and ignore `WIM/*/*.clg`; update `cpi:offlineImage` paths to
-   `c:/ozo-lab/...`; Commela writes the full README (her outline) with the
-   licence, trademark, Microsoft media and public-credentials statements;
-   Acknowledgements heading (missing today).
-5. Rebuild the AD lab on `ZA-XPS-8940` to verify the build fixes.
+1. **Step 3 (Pshelly, then Dinny):** Pshelly writes Dinny's client fixes in
+   `Builds/Client/`: a domain-join readiness gate and fallback (put it before
+   the Gallery installs in `Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`,
+   around `:45`), the restart message, a fixed host name and the first-logon
+   settings. The designs are in Dinny's section of
+   `~/Git/Orchestrator/claude/global-projects/ozo-lab/REWORK-PHASE1-REVIEW.md`.
+   Also add the DC time-source change (Linny, 2026-12-05, verified that
+   the DC uses `VM IC Time Synchronization Provider` today). In stage 2,
+   after promotion, check the current values first so a rerun changes
+   nothing, then:
+   - set `HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\VMICTimeProvider`
+     `Enabled` to 0;
+   - run `w32tm /config /manualpeerlist:"time.windows.com,0x8 0.pool.ntp.org,0x8 1.pool.ntp.org,0x8" /syncfromflags:manual /reliable:yes /update`;
+   - restart w32time and run `w32tm /resync /rediscover`.
+
+   Whether UDP 123 gets out through WinNAT is unverified. Check it with
+   `w32tm /stripchart /computer:time.windows.com /samples:3 /dataonly`; if
+   NTP can't get out, leave the provider on. Linny reviews this part.
+   While she's in the repo, she also confirms Linny's six M2 items (listed in
+   KNOWLEDGE.md under M2) and extends `Tests/Static/OZO-Lab.Static.Tests.ps1`.
+   Then Dinny reviews the client changes. Only one agent edits this repo at a
+   time.
+2. **PaulBlart** reviews three things:
+   - the M2 implementation and the lab-folder ACL;
+   - the L8 deviation: an attempt limit instead of unregistering the task in
+     `finally`, because unregistering would stop retries (D2);
+   - Linny's `linny` account design for the RPMBuild hosts
+     (`~/Git/Orchestrator/claude/labs/ozo-linux-lab.md`, "Hardening after
+     PaulBlart's M3").
+3. **Step 4:** Commela (README, CHANGELOG with a v2.0.0 entry, comments,
+   Acknowledgements), Lawra (licence lines, Microsoft media terms,
+   SECURITY.md), then Contesta audits and runs `Tests/Invoke-Tests.ps1`.
+4. Publish the `v2.0.0` release. Its tag must match `LabReleaseUri` in
+   `ozo-lab-implement-prerequisites`.
+5. **Rebuild the AD lab from scratch.** The human destroys the existing VMs,
+   and we rebuild through the whole new flow. On the new DC, check:
+   - `Get-WindowsFeature FS-DFS-Namespace` and `Get-DfsnRoot`;
+   - `Get-DhcpServerv4Scope` (.101-.254) and `sc.exe qc DHCPServer`
+     (`DELAYED`);
+   - the stage markers and `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`.
+
+   If the DFSN check passes, close the write-up's DFSN known issue
+   (WRITEUP-JOURNAL.md).
 
 ## Done but unverified
 
-- Nothing changed in this repo.
+- Every behaviour change in `Builds/` is checked only by static tests
+  (45/45 on PowerShell 7.6.10 and 5.1, exit 0, 2026-12-05). The same tests
+  fail 23 times against the pre-change code. Nothing has run in a VM.
+- The WinNAT-to-LAN reach (M3) is **Inferred**. To test it, run
+  `nc -zv <rpmbuild-ip> 22` from a Linux lab VM, then check the source
+  address in `journalctl -u sshd` on the RPMBuild host.
 
 ## Open questions
 
-- Committed lab passwords: accepted risk for a public teaching lab, or
-  prompt/randomise them? PaulBlart should review first (firewall off on both
-  VMs, unpinned Gallery installs run as admin at build time, Base64 is not
-  protection). Only the human can accept the risk.
-- DHCP pool: change the script to .101-.254 (recommended) or the documents?
-- Client: fixed host name (`client`), first-logon friction settings, and
-  logging on as `CONTOSO\Administrator` rather than the local account?
-- Keep the firewall off (lab shortcut) or on with rule groups (a GPO lesson)?
-- Replace the sample contact "William Gates" in the configuration JSON with
-  an obviously fictional persona (Lawra)?
+- None blocking.
+- Linny listed these as outside scope; none is scheduled:
+  - the firewall is off on both VMs;
+  - DomainMode and ForestMode are 7;
+  - `krbtgt` and Administrator are moved out of `CN=Users`;
+  - `Remove-NTFSAccess` may have no effect;
+  - `netsh dhcp add securitygroups` runs twice;
+  - the sample contact "William Gates" in the configuration JSON (Lawra).

@@ -18,3 +18,15 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 | Plan file | Status | Notes |
 |---|---|---|
 | `plans/ozo-ad-lab-onboarding-plan-1.md` | Draft | Onboarding plan written by Pshelly 2026-12-04; awaiting the human's review |
+
+## OZO Lab rework (from 2026-12-05)
+
+Cross-repo plan and release order: `~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`. M2-M4 above are now delivered through these milestones.
+
+- [x] **M5: Phase 1 reviews.** 2026-12-05: Linny, Dinny, Commela, Lawra, Contesta and PaulBlart; findings in `~/Git/Orchestrator/claude/global-projects/ozo-lab/REWORK-PHASE1-REVIEW.md`.
+- [x] **M6: Rename to OZO-Lab.** 2026-12-05, on GitHub and locally.
+- [x] **M7: Server build fixes, M2 pins and signature gate, static suite** (Linny). 2026-12-05; 45/45 static tests on both editions. Unverified in a build.
+- [ ] **M8: Client fixes** (Pshelly writes, Dinny reviews).
+- [ ] **M9: Reviews:** PaulBlart (M2, ACL, L8 deviation); Commela; Lawra; Contesta's audit and run.
+- [ ] **M10: Release v2.0.0.**
+- [ ] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC.

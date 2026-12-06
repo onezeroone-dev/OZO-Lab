@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-05 (OZO Lab rework, phase 2 step 2)
+
+- Agents: consultant, Linny
+- Linny made the server build fixes, M2 pins and signature gate, the `.clg` removal and `cpi:offlineImage` paths, the README security warning (M3), and a static suite (45/45 on 7.6.10 and 5.1; 23 failures against the old code).
+- The consultant pinned OZO 1.8.0 in both VM builds once the human published it. The human accepted 3 retries per stage and the server/client signature behaviour (D2, D3), and chose v2.0.0 for the next release (D6).
+- Nothing has run in a VM; the AD lab will be rebuilt from scratch once every repo is ready.
+
 ## 2026-12-05 (OZO Lab rework, phase 1)
 
 - Agents: consultant, Linny, Dinny, Commela, Lawra, Contesta
