@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (Contesta audit D13-D15, gaps filled, docs pass)
+
+- Agents: consultant, Contesta, Pshelly, Commela
+- Contesta: 114/114 but partly hollow (9/31 mutants survived, one hang). Pshelly added 34 tests and the `Get-/Set-OZOLabMachinePath` wrappers: 148/148, all 16 mutants killed.
+- Commela's docs pass (D13 header, README pins/restart/D12/D14, CHANGELOG, Acknowledgements). The human chose "about three minutes" for the D15 restart message; Pshelly made it (message, `.DESCRIPTION`, test, README quote; 148/148). Contesta's rerun is next.
+
 ## 2026-12-08 (build test: DC name, Gallery pins, DFS, client restart)
 
 - Agents: consultant, Pshelly, Linny, Contesta

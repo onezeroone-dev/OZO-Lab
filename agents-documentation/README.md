@@ -40,6 +40,5 @@ list, so keep it accurate and don't remove past contributors.
 - PaulBlart: security review; L8 closure and SECURITY.md review (2026-12-05)
 - Dinny: client build and operator-experience review; review of the client fixes; the OZO Lab architecture diagram (2026-12-05)
 - Commela: documentation and comment review; README, CHANGELOG, help and comments for v2.0.0 (2026-12-05)
-- Contesta: test audit and independent runs; static suite audit, green and sound (2026-12-05)
+- Contesta: test audit and independent runs; static suite audit, green and sound (2026-12-05); D13-D15 mutation audit (2026-12-08)
 - Lawra: licensing and Microsoft media review; licence and terms wording, SECURITY.md (2026-12-05)
-- Contesta: confirmed there are no tests (2026-12-05)

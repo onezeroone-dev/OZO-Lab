@@ -129,11 +129,72 @@ Describe "Event log provider setup in the <Role> oobeSystem script" -ForEach $Oo
         $Modules.Keys | Should -Contain "OZOLogger"
         $Scripts["ozo-windows-event-log-provider-setup"] | Should -Not -BeNullOrEmpty
     }
-    It "checks the Authenticode status and both signer subject and issuer" {
-        $Text | Should -Match 'Get-AuthenticodeSignature'
-        $Text | Should -Match '\.Status -ne "Valid"'
-        $Text | Should -Match 'SignerCertificate\.Subject -ceq'
-        $Text | Should -Match 'SignerCertificate\.Issuer -ceq'
+    Context "Test-OZOLabSignature" {
+        BeforeAll {
+            # Load the function and the signer allowlist from this script, so the real check runs with Test-Path and Get-AuthenticodeSignature mocked
+            $Function = $Ast.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Test-OZOLabSignature" }, $true)
+            If ($null -eq $Function) { Throw ("The " + $Role + " script has no Test-OZOLabSignature function.") }
+            . ([ScriptBlock]::Create($Function.Extent.Text))
+            $Assignment = $Ast.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$AllowedSigners' }, $true)
+            If ($null -eq $Assignment) { Throw ("The " + $Role + " script has no signer allowlist.") }
+            . ([ScriptBlock]::Create($Assignment.Extent.Text))
+            $Signers = @($AllowedSigners)
+            # Get-TestSignerValue function; turns a case's short name into a subject or issuer: S0/S1 and I0/I1 are the allowlisted ones, U marks an upper-cased copy, Other is a stranger
+            Function Get-TestSignerValue {
+                Param ([String]$Name)
+                Switch ($Name) {
+                    "S0" { Return $Signers[0].Subject }
+                    "S1" { Return $Signers[1].Subject }
+                    "I0" { Return $Signers[0].Issuer }
+                    "I1" { Return $Signers[1].Issuer }
+                    "US0" { Return $Signers[0].Subject.ToUpperInvariant() }
+                    "UI0" { Return $Signers[0].Issuer.ToUpperInvariant() }
+                    "Other" { Return "CN=Someone Else, O=Someone Else, C=US" }
+                }
+                Throw ("Unknown signer value " + $Name)
+            }
+        }
+        BeforeEach {
+            $script:Signature = $null
+            Mock -CommandName Test-Path -MockWith { $true }
+            Mock -CommandName Get-AuthenticodeSignature -MockWith { $script:Signature }
+            Mock -CommandName Write-Warning -MockWith { }
+        }
+        It "has two allowlisted signers, each with a subject and an issuer" {
+            $Signers.Count | Should -Be 2
+            ForEach ($Signer in $Signers) {
+                $Signer.Subject | Should -Not -BeNullOrEmpty
+                $Signer.Issuer | Should -Not -BeNullOrEmpty
+            }
+        }
+        It "returns true for a valid signature from allowlisted signer <Index>" -ForEach @(@{ Index = 0 }, @{ Index = 1 }) {
+            $script:Signature = [PSCustomObject]@{ Status = [System.Management.Automation.SignatureStatus]::Valid; SignerCertificate = [PSCustomObject]@{ Subject = $Signers[$Index].Subject; Issuer = $Signers[$Index].Issuer } }
+            Test-OZOLabSignature -Path "C:\Lab\ozo-test.ps1" | Should -BeTrue
+            Should -Invoke -CommandName Get-AuthenticodeSignature -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.FilePath -eq "C:\Lab\ozo-test.ps1" }
+        }
+        It "returns false for status <Status>, subject <Subject> and issuer <Issuer> (<Case>)" -ForEach @(
+            @{ Case = "right subject, wrong issuer"; Status = "Valid"; Subject = "S0"; Issuer = "Other" }
+            @{ Case = "wrong subject, right issuer"; Status = "Valid"; Subject = "Other"; Issuer = "I0" }
+            @{ Case = "subject of one signer, issuer of the other"; Status = "Valid"; Subject = "S0"; Issuer = "I1" }
+            @{ Case = "subject differs only in case"; Status = "Valid"; Subject = "US0"; Issuer = "I0" }
+            @{ Case = "issuer differs only in case"; Status = "Valid"; Subject = "S0"; Issuer = "UI0" }
+            @{ Case = "not signed, allowlisted signer"; Status = "NotSigned"; Subject = "S0"; Issuer = "I0" }
+            @{ Case = "hash mismatch, allowlisted signer"; Status = "HashMismatch"; Subject = "S1"; Issuer = "I1" }
+        ) {
+            $SubjectValue = Get-TestSignerValue -Name $Subject
+            $IssuerValue = Get-TestSignerValue -Name $Issuer
+            # A case-only difference must really differ, or the case would test nothing
+            If ($Subject -like "U*") { $SubjectValue | Should -Not -BeExactly $Signers[0].Subject }
+            If ($Issuer -like "U*") { $IssuerValue | Should -Not -BeExactly $Signers[0].Issuer }
+            $script:Signature = [PSCustomObject]@{ Status = [System.Management.Automation.SignatureStatus]$Status; SignerCertificate = [PSCustomObject]@{ Subject = $SubjectValue; Issuer = $IssuerValue } }
+            Test-OZOLabSignature -Path "C:\Lab\ozo-test.ps1" | Should -BeFalse
+            Should -Invoke -CommandName Get-AuthenticodeSignature -Times 1 -Exactly
+        }
+        It "returns false, without reading a signature, when the file is missing" {
+            Mock -CommandName Test-Path -MockWith { $false }
+            Test-OZOLabSignature -Path "C:\Lab\missing.ps1" | Should -BeFalse
+            Should -Invoke -CommandName Get-AuthenticodeSignature -Times 0 -Exactly
+        }
     }
     It "runs the setup script only after the signature check, and never directly by path" {
         $Check = $Text.IndexOf("Test-OZOLabSignature -Path `$EventLogSetupPath")
@@ -214,7 +275,9 @@ Describe "Server build" {
         Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
         Mock -CommandName Get-Service -MockWith { throw "The RPC server is unavailable" }
         Mock -CommandName Start-Service -MockWith { }
-        Mock -CommandName Start-Sleep -MockWith { }
+        # Guard against a never-give-up regression, which would otherwise hang the suite (Pester has no per-test timeout)
+        $script:Sleeps = 0
+        Mock -CommandName Start-Sleep -MockWith { $script:Sleeps++; If ($script:Sleeps -gt 50) { throw "runaway: the wait loop didn't stop" } }
         Mock -CommandName Write-Host -MockWith { }
         { Wait-OZOLabDhcpServer } | Should -Throw -ExpectedMessage "The DHCP server didn't answer within 10 minutes."
         Should -Invoke -CommandName Get-Service -Times 1 -Exactly
@@ -254,10 +317,63 @@ Describe "Server build" {
         Mock -CommandName New-DfsnRoot -MockWith { throw "One or more parameter values passed to the method were invalid." }
         Mock -CommandName Test-Path -MockWith { $true }
         Mock -CommandName Restart-Service -MockWith { }
-        Mock -CommandName Start-Sleep -MockWith { }
+        # Guard against a never-give-up regression, which would otherwise hang the suite (Pester has no per-test timeout)
+        $script:Sleeps = 0
+        Mock -CommandName Start-Sleep -MockWith { $script:Sleeps++; If ($script:Sleeps -gt 50) { throw "runaway: the wait loop didn't stop" } }
         Mock -CommandName Write-Host -MockWith { }
         { Wait-OZOLabDfsnRoot } | Should -Throw -ExpectedMessage "The DFS Namespace service didn't accept the root \\contoso.com\Share within 20 minutes (2 tries)."
         Should -Invoke -CommandName New-DfsnRoot -Times 2 -Exactly
+    }
+    Context "Wait-OZOLabDfsnRoot paths (D14)" {
+        BeforeAll {
+            # Load the function from the server script; stub the DFS Namespace cmdlets where the module is missing, so they can be mocked
+            $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
+            If ($null -eq $Function) { Throw "The server script has no Wait-OZOLabDfsnRoot function." }
+            $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
+            ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
+        }
+        BeforeEach {
+            Mock -CommandName Get-DfsnRoot -MockWith { $null }
+            Mock -CommandName New-DfsnRoot -MockWith { }
+            Mock -CommandName Test-Path -MockWith { $true }
+            Mock -CommandName Restart-Service -MockWith { }
+            # Guard against a never-give-up regression, which would otherwise hang the suite (Pester has no per-test timeout)
+            $script:Sleeps = 0
+            Mock -CommandName Start-Sleep -MockWith { $script:Sleeps++; If ($script:Sleeps -gt 50) { throw "runaway: the wait loop didn't stop" } }
+            Mock -CommandName Write-Host -MockWith { }
+        }
+        It "returns at once, restarting and adding nothing, when the root already exists" {
+            Mock -CommandName Get-DfsnRoot -MockWith { [PSCustomObject]@{ Path = "\\contoso.com\Share"; State = "Online" } }
+            { Wait-OZOLabDfsnRoot } | Should -Not -Throw
+            Should -Invoke -CommandName Restart-Service -Times 0 -Exactly
+            Should -Invoke -CommandName New-DfsnRoot -Times 0 -Exactly
+            Should -Invoke -CommandName Test-Path -Times 0 -Exactly
+            Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq "The DFS root \\contoso.com\Share already exists." }
+        }
+        It "waits a bounded time for an unreachable SYSVOL, then carries on: restarts Dfs once and adds the root" {
+            # SYSVOL never answers, and the clock passes the 10-minute SYSVOL deadline after the first check
+            $script:Clock = [DateTime]"2026-01-01T00:00:00"
+            Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
+            Mock -CommandName Test-Path -MockWith { $false }
+            { Wait-OZOLabDfsnRoot } | Should -Not -Throw
+            Should -Invoke -CommandName Test-Path -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.LiteralPath -eq "\\contoso.com\SYSVOL" }
+            Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -eq "Waiting for \\contoso.com\SYSVOL..." }
+            Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 15 }
+            Should -Invoke -CommandName Restart-Service -Times 1 -Exactly -ParameterFilter { $Name -eq "Dfs" }
+            Should -Invoke -CommandName New-DfsnRoot -Times 1 -Exactly
+            Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like "*exists after 1 tries*" }
+        }
+        It "re-checks the root inside the loop and stops adding it once an earlier try created it" {
+            # Get-DfsnRoot: nothing at the start and at the first try; the root at the second try, as if the first New-DfsnRoot had worked late
+            $script:Lookups = 0
+            Mock -CommandName Get-DfsnRoot -MockWith { $script:Lookups++; If ($script:Lookups -ge 3) { [PSCustomObject]@{ Path = "\\contoso.com\Share"; State = "Online" } } }
+            $script:Adds = 0
+            Mock -CommandName New-DfsnRoot -MockWith { $script:Adds++; If ($script:Adds -eq 1) { throw "One or more parameter values passed to the method were invalid." } }
+            { Wait-OZOLabDfsnRoot } | Should -Not -Throw
+            Should -Invoke -CommandName New-DfsnRoot -Times 1 -Exactly
+            Should -Invoke -CommandName Get-DfsnRoot -Times 3 -Exactly
+            Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like "*exists after 2 tries*" }
+        }
     }
     It "chooses the stage from markers and the domain role, not from the transcript" {
         $Oobe | Should -Not -Match 'Test-Path -Path "C:\\ProgramData\\OZO AD Lab\\oobesystem-synchronous\.log"'
@@ -357,12 +473,12 @@ Describe "Client build" {
         $Provider | Should -BeGreaterThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Wait-OZOLabDomainController")
         $Provider | Should -BeLessThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Install-Module")
     }
-    It "records a failure of <_> for the restart message" -ForEach @("Install-PackageProvider", "Install-Module", "Install-OZOLabGalleryScript") {
+    It "records a failure of <_> for the restart message" -ForEach @("Install-PackageProvider", "Install-Module", "Install-OZOLabGalleryScript", "Register-OZOLabFinalRestart") {
         $CommandName = $_
         $Call = @(Get-TestCommand -Ast $OobeAst -Name $CommandName | Where-Object { $Node = $_.Parent; While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Node = $Node.Parent }; $null -eq $Node })[0]
         $Call | Should -Not -BeNullOrEmpty
-        # The cmdlets need -ErrorAction Stop to throw; Install-OZOLabGalleryScript is a simple function that throws on every failure, and has no -ErrorAction
-        If ($CommandName -ne "Install-OZOLabGalleryScript") { (Get-TestParameterValue -Command $Call -Name "ErrorAction").Extent.Text | Should -Be "Stop" }
+        # The cmdlets need -ErrorAction Stop to throw; Install-OZOLabGalleryScript and Register-OZOLabFinalRestart are simple functions that throw on every failure, and have no -ErrorAction
+        If (@("Install-OZOLabGalleryScript", "Register-OZOLabFinalRestart") -notcontains $CommandName) { (Get-TestParameterValue -Command $Call -Name "ErrorAction").Extent.Text | Should -Be "Stop" }
         $Node = $Call
         While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.TryStatementAst]) { $Node = $Node.Parent }
         $Node.CatchClauses[0].Body.Extent.Text | Should -Match '\$HadErrors = \$true'
@@ -389,6 +505,23 @@ Describe "Client build" {
         $Calls[0].Extent.StartOffset | Should -BeGreaterThan $Guard.ElseClause.Extent.StartOffset
         $Calls[0].Extent.EndOffset | Should -BeLessThan $Guard.ElseClause.Extent.EndOffset
     }
+    It "counts the client as joined only after Add-Computer succeeds, never in a Catch (D15: a failed join gets no extra restart)" {
+        $AddComputer = @(Get-TestCommand -Ast $OobeAst -Name "Add-Computer")
+        $AddComputer.Count | Should -Be 1
+        $Sets = @($OobeAst.FindAll({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$Joined' -and $Node.Right.Extent.Text -eq '$true' }, $true))
+        $Sets.Count | Should -Be 1
+        # Find the Try statement that holds the assignment; it must sit in its body, after Add-Computer, and the Try must be the one around Add-Computer
+        $Try = $Sets[0]
+        While ($null -ne $Try -and $Try -isnot [System.Management.Automation.Language.TryStatementAst]) { $Try = $Try.Parent }
+        $Try | Should -Not -BeNullOrEmpty
+        $Sets[0].Extent.StartOffset | Should -BeGreaterThan $Try.Body.Extent.StartOffset
+        $Sets[0].Extent.EndOffset | Should -BeLessThan $Try.Body.Extent.EndOffset
+        $Sets[0].Extent.StartOffset | Should -BeGreaterThan $AddComputer[0].Extent.EndOffset
+        $AddComputer[0].Extent.StartOffset | Should -BeGreaterThan $Try.Body.Extent.StartOffset
+        # No Catch anywhere in the script may assign $Joined at all
+        $CatchSets = @($OobeAst.FindAll({ Param($Node) $Node -is [System.Management.Automation.Language.CatchClauseAst] }, $true) | ForEach-Object { $_.Body.FindAll({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$Joined' }, $true) })
+        $CatchSets.Count | Should -Be 0
+    }
     It "fails loudly, with the manual join command, when no domain controller answers" {
         $Oobe | Should -Match 'Write-Error -Message \("No domain controller for '
         $Oobe | Should -Match 'Add-Computer -DomainName " \+ \$DomainName \+ " -Credential CONTOSO\\Administrator -Restart'
@@ -402,6 +535,7 @@ Describe "Client build" {
         $Calls[0].Extent.StartOffset | Should -BeLessThan $Oobe.IndexOf('$RestartPlan = Get-OZOLabRestartPlan')
     }
     It "regression: the final restart task runs at startup as SYSTEM, removes itself before restarting, and is registered once (D15)" {
+        # Load the function from the client script; stub the scheduled task cmdlets where the module is missing, so they can be mocked
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Register-OZOLabFinalRestart" }, $true)
         $Function | Should -Not -BeNullOrEmpty
         $null = New-Item -Path "Function:\script:Register-OZOLabFinalRestart" -Value $Function.Body.GetScriptBlock() -Force
@@ -416,13 +550,29 @@ Describe "Client build" {
         Register-OZOLabFinalRestart | Should -BeTrue
         $script:Trigger.CimClass.CimClassName | Should -Be "MSFT_TaskBootTrigger"
         $script:Trigger.Delay | Should -Be "PT2M"
-        Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $User -eq "SYSTEM" -and $TaskName -eq "OZO AD Lab Final Restart" }
+        Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $User -eq "SYSTEM" -and $TaskName -eq "OZO AD Lab Final Restart" -and $PesterBoundParameters.RunLevel -eq "Highest" }
         $Command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($script:Action -split ' ')[-1]))
         $Command.IndexOf("Unregister-ScheduledTask -TaskName 'OZO AD Lab Final Restart'") | Should -BeGreaterThan -1
         $Command.IndexOf("Unregister-ScheduledTask") | Should -BeLessThan $Command.IndexOf("shutdown.exe /r")
         # A rerun finds the marker and registers nothing; the task has already run and removed itself, so it reports $false
         Register-OZOLabFinalRestart | Should -BeFalse
         Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly
+    }
+    It "regression: throws, and writes no marker, when the final restart task can't be registered, so a rerun tries again (D15)" {
+        # Load the function from the client script; stub the scheduled task cmdlets where the module is missing, so they can be mocked
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Register-OZOLabFinalRestart" }, $true)
+        $Function | Should -Not -BeNullOrEmpty
+        $null = New-Item -Path "Function:\script:Register-OZOLabFinalRestart" -Value $Function.Body.GetScriptBlock() -Force
+        ForEach ($Stub in @("New-ScheduledTaskAction", "New-ScheduledTaskTrigger", "Register-ScheduledTask", "Get-ScheduledTask")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
+        $script:FinalRestartTaskName = "OZO AD Lab Final Restart"
+        $script:FinalRestartMarker = Join-Path -Path $TestDrive -ChildPath "final-failed.done"
+        # Registration fails; the function must throw and leave no marker
+        Mock -CommandName Register-ScheduledTask -MockWith { throw "Access is denied." }
+        Mock -CommandName Get-ScheduledTask -MockWith { $null }
+        Mock -CommandName Write-Host -MockWith { }
+        { Register-OZOLabFinalRestart } | Should -Throw "*Access is denied*"
+        Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly
+        Test-Path -LiteralPath $script:FinalRestartMarker | Should -BeFalse
     }
     It "restarts with the planned delay and message, and falls back to Restart-Computer only if that fails" {
         $Oobe | Should -Match '\$RestartPlan = Get-OZOLabRestartPlan -Joined \$Joined -HadErrors \$HadErrors -FinalRestart \$FinalRestart'
@@ -466,14 +616,14 @@ Describe "Client restart message" {
         . ([ScriptBlock]::Create($Function.Extent.Text))
         $DomainName = "contoso.com"
     }
-    It "joined=<Joined>, errors=<HadErrors>: waits <Seconds> seconds and says so" -ForEach @(
-        @{ Joined = $true; HadErrors = $false; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds." }
-        @{ Joined = $true; HadErrors = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished with errors, and this computer joined contoso.com. Restarting in 60 seconds." }
-        @{ Joined = $true; HadErrors = $false; FinalRestart = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds, and once more two minutes after that startup, so the domain join and Group Policy settle." }
-        @{ Joined = $false; HadErrors = $false; Seconds = 600; Message = "OZO AD Lab client setup is finished, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
-        @{ Joined = $false; HadErrors = $true; Seconds = 600; Message = "OZO AD Lab client setup is finished with errors, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
+    It "joined=<Joined>, errors=<HadErrors>, final restart=<FinalRestart>: waits <Seconds> seconds and says so" -ForEach @(
+        @{ Joined = $true; HadErrors = $false; FinalRestart = $false; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds." }
+        @{ Joined = $true; HadErrors = $true; FinalRestart = $false; Seconds = 60; Message = "OZO AD Lab client setup is finished with errors, and this computer joined contoso.com. Restarting in 60 seconds." }
+        @{ Joined = $true; HadErrors = $false; FinalRestart = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds, and once more about three minutes after that startup, so the domain join and Group Policy settle." }
+        @{ Joined = $false; HadErrors = $false; FinalRestart = $false; Seconds = 600; Message = "OZO AD Lab client setup is finished, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
+        @{ Joined = $false; HadErrors = $true; FinalRestart = $false; Seconds = 600; Message = "OZO AD Lab client setup is finished with errors, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
     ) {
-        $Plan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors -FinalRestart ($FinalRestart -eq $true)
+        $Plan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors -FinalRestart $FinalRestart
         $Plan.Seconds | Should -Be $Seconds
         $Plan.Message | Should -BeExactly $Message
         $Plan.Message.Length | Should -BeLessThan 512 -Because "shutdown.exe /c accepts at most 512 characters"
@@ -491,7 +641,7 @@ Describe "Both builds" {
             Return ($Function.Extent.Text -replace '\r\n', "`n")
         }
     }
-    It "keep identical copies of <_> (M2 item 6: each ISO carries its own copy)" -ForEach @("Test-OZOLabSignature", "Remove-OZOLabUnpinnedModule", "Install-OZOLabGalleryScript") {
+    It "keep identical copies of <_> (M2 item 6: each ISO carries its own copy)" -ForEach @("Test-OZOLabSignature", "Remove-OZOLabUnpinnedModule", "Install-OZOLabGalleryScript", "Get-OZOLabMachinePath", "Set-OZOLabMachinePath") {
         $Server = Get-TestFunctionText -Ast $ServerAst -Name $_
         $Server | Should -Not -BeNullOrEmpty
         $Server | Should -BeExactly (Get-TestFunctionText -Ast $ClientAst -Name $_)
@@ -500,6 +650,23 @@ Describe "Both builds" {
         $Server = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$AllowedSigners' }, $true).Extent.Text -replace '\r\n', "`n"
         $Client = $ClientAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$AllowedSigners' }, $true).Extent.Text -replace '\r\n', "`n"
         $Server | Should -BeExactly $Client
+    }
+    It "pin every module and script that both builds install to the same version" {
+        ForEach ($TableName in "GalleryModules", "GalleryScripts") {
+            $ServerTable = Get-TestPinTable -Ast $ServerAst -VariableName $TableName
+            $ClientTable = Get-TestPinTable -Ast $ClientAst -VariableName $TableName
+            $ServerTable | Should -Not -BeNullOrEmpty
+            $ClientTable | Should -Not -BeNullOrEmpty
+            # Compare every item both builds install
+            ForEach ($Key in @($ClientTable.Keys | Where-Object { $ServerTable.Contains($_) })) {
+                $ClientTable[$Key] | Should -Be $ServerTable[$Key] -Because ($TableName + " " + $Key + " must match on the server and the client")
+            }
+        }
+        # The items both builds install today; an empty intersection would compare nothing
+        ForEach ($Shared in @(@("GalleryModules", "OZO"), @("GalleryModules", "OZOLogger"), @("GalleryScripts", "ozo-windows-event-log-provider-setup"))) {
+            (Get-TestPinTable -Ast $ServerAst -VariableName $Shared[0]).Keys | Should -Contain $Shared[1]
+            (Get-TestPinTable -Ast $ClientAst -VariableName $Shared[0]).Keys | Should -Contain $Shared[1]
+        }
     }
     It "remove unpinned versions of the pinned modules with Uninstall-Module, after installing the pinned scripts (M2 item 2), in the <_> build" -ForEach @("Server", "Client") {
         $Ast = If ($_ -eq "Server") { $ServerAst } Else { $ClientAst }
@@ -531,39 +698,89 @@ Describe "Both builds" {
                 $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $FunctionName }, $true)
                 . ([ScriptBlock]::Create($Function.Extent.Text))
             }
+            # The machine Path functions are never loaded from the scripts; these stubs fail closed, so a test without a mock can't write the real machine Path
+            Function Get-OZOLabMachinePath { Throw "Stub; every test mocks Get-OZOLabMachinePath." }
+            Function Set-OZOLabMachinePath { [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'A fail-closed test stub that changes nothing; it only throws.')] Param ([String]$Value) Throw ("Stub; every test mocks Set-OZOLabMachinePath. Refused to set: " + $Value) }
+            $ScriptsDir = Join-Path -Path $Env:ProgramFiles -ChildPath "WindowsPowerShell\Scripts"
+            $InstalledPath = Join-Path -Path $ScriptsDir -ChildPath "ozo-test.ps1"
         }
         BeforeEach {
+            $Script:NuspecId = "ozo-test"
             $Script:NuspecVersion = "0.0.1"
+            $Script:Order = New-Object -TypeName System.Collections.Generic.List[String]
             Mock -CommandName Test-Path -MockWith { $false }
             Mock -CommandName New-Item -MockWith { }
             Mock -CommandName Remove-Item -MockWith { }
             Mock -CommandName Invoke-WebRequest -MockWith { }
             Mock -CommandName Expand-Archive -MockWith { }
-            Mock -CommandName Get-Content -MockWith { '<?xml version="1.0"?><package><metadata><id>ozo-test</id><version>' + $Script:NuspecVersion + '</version></metadata></package>' }
-            Mock -CommandName Test-OZOLabSignature -MockWith { $true }
-            Mock -CommandName Copy-Item -MockWith { }
+            Mock -CommandName Get-Content -MockWith { '<?xml version="1.0"?><package><metadata><id>' + $Script:NuspecId + '</id><version>' + $Script:NuspecVersion + '</version></metadata></package>' }
+            Mock -CommandName Test-OZOLabSignature -MockWith { $Script:Order.Add("signature " + $PesterBoundParameters.Path); $true }
+            Mock -CommandName Copy-Item -MockWith { $Script:Order.Add("copy") }
+            Mock -CommandName Get-OZOLabMachinePath -MockWith { "C:\Windows;C:\Windows\System32;" }
+            Mock -CommandName Set-OZOLabMachinePath -MockWith { }
+            Mock -CommandName Write-Host -MockWith { }
         }
-        It "downloads exactly the pinned package version, without dependency resolution" {
-            # Stop at the copy, before the machine path is touched
-            Mock -CommandName Copy-Item -MockWith { Throw "stop here" }
+        It "downloads exactly the pinned package version, without dependency resolution, and checks the script's signature before the copy" {
+            # Stop at the copy
+            Mock -CommandName Copy-Item -MockWith { $Script:Order.Add("copy"); Throw "stop here" }
             { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "stop here"
             Should -Invoke -CommandName Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq "https://www.powershellgallery.com/api/v2/package/ozo-test/0.0.1" }
+            Should -Invoke -CommandName Test-OZOLabSignature -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.Path -like '*\content\ozo-test.ps1' }
+            $Script:Order.Count | Should -Be 2
+            $Script:Order[0] | Should -BeLike '*\content\ozo-test.ps1'
+            $Script:Order[1] | Should -Be "copy"
         }
         It "throws, and copies nothing, when the package version isn't the pinned one" {
             $Script:NuspecVersion = "0.0.2"
             { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "*is ozo-test 0.0.2*"
             Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
         }
-        It "throws, and copies nothing, when the signature doesn't check out" {
-            Mock -CommandName Test-OZOLabSignature -MockWith { $false }
-            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "Refusing to install ozo-test 0.0.1*"
+        It "throws, and copies nothing, when the package id isn't the pinned script" {
+            $Script:NuspecId = "other"
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "*is other 0.0.1*"
             Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
+        }
+        It "throws, and copies nothing, when the downloaded script's signature doesn't check out" {
+            Mock -CommandName Test-OZOLabSignature -MockWith { $false } -ParameterFilter { $PesterBoundParameters.Path -like '*\content\ozo-test.ps1' }
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "Refusing to install ozo-test 0.0.1*"
+            Should -Invoke -CommandName Test-OZOLabSignature -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.Path -like '*\content\ozo-test.ps1' }
+            Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
+            Should -Invoke -CommandName Set-OZOLabMachinePath -Times 0 -Exactly
         }
         It "downloads nothing when the pinned version is already installed with a good signature" {
             Mock -CommandName Test-Path -MockWith { $true }
             Mock -CommandName Test-ScriptFileInfo -MockWith { [PSCustomObject]@{ Version = [Version]"0.0.1" } }
             Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1"
             Should -Invoke -CommandName Invoke-WebRequest -Times 0 -Exactly
+            Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
+            Should -Invoke -CommandName Test-OZOLabSignature -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.Path -eq $InstalledPath }
+        }
+        It "reinstalls when the installed script is <Case>" -ForEach @(
+            @{ Case = "the pinned version with a bad signature"; InstalledVersion = "0.0.1"; InstalledSigned = $false }
+            @{ Case = "another version"; InstalledVersion = "0.0.0"; InstalledSigned = $true }
+        ) {
+            Mock -CommandName Test-Path -MockWith { $true }
+            $script:InstalledVersion = $InstalledVersion
+            Mock -CommandName Test-ScriptFileInfo -MockWith { [PSCustomObject]@{ Version = [Version]$script:InstalledVersion } }
+            $script:InstalledSigned = $InstalledSigned
+            Mock -CommandName Test-OZOLabSignature -MockWith { $Script:Order.Add("signature " + $PesterBoundParameters.Path); $script:InstalledSigned } -ParameterFilter { $PesterBoundParameters.Path -eq $InstalledPath }
+            # Stop at the copy
+            Mock -CommandName Copy-Item -MockWith { Throw "stop here" }
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "stop here"
+            Should -Invoke -CommandName Invoke-WebRequest -Times 1 -Exactly
+        }
+        It "copies the downloaded script to the AllUsers scripts folder and adds that folder to the machine Path once" {
+            Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1"
+            Should -Invoke -CommandName Copy-Item -Times 1 -Exactly -ParameterFilter { @($PesterBoundParameters.LiteralPath)[0] -like '*\content\ozo-test.ps1' -and $PesterBoundParameters.Destination -eq $InstalledPath }
+            Should -Invoke -CommandName Set-OZOLabMachinePath -Times 1 -Exactly
+            Should -Invoke -CommandName Set-OZOLabMachinePath -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.Value -eq ("C:\Windows;C:\Windows\System32;" + $ScriptsDir) }
+        }
+        It "leaves the machine Path alone when it already has the AllUsers scripts folder" {
+            $script:PathWithScripts = "C:\Windows;" + $ScriptsDir + ";C:\Windows\System32"
+            Mock -CommandName Get-OZOLabMachinePath -MockWith { $script:PathWithScripts }
+            Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1"
+            Should -Invoke -CommandName Copy-Item -Times 1 -Exactly
+            Should -Invoke -CommandName Set-OZOLabMachinePath -Times 0 -Exactly
         }
     }
     It "stop the server stage when a module outside the pin table was installed" {

@@ -71,8 +71,8 @@ During Windows Setup, the specialize script sets the static address, installs Ac
 
 At logon, the oobeSystem script runs in two stages, with a restart after each:
 
-1. **First stage:** enables Remote Desktop, sets the execution policy to `RemoteSigned`, installs the pinned PowerShell Gallery modules and scripts, runs the OZO Windows Event Log Provider setup (only if its signature checks out), and creates the `contoso.com` forest.
-2. **Second stage:** adds the reverse lookup zone, authorizes and configures DHCP, creates the `Domain Groups` and `Domain Users` organizational units and moves the default groups and users into them, creates the `C:\Share` folder and SMB share, adds the `\\contoso.com\Share` DFS namespace, and sets the time source.
+1. **First stage:** checks that the computer is named `dc` (if it isn't, the stage stops before creating anything, and is retried at the next logon), enables Remote Desktop, sets the execution policy to `RemoteSigned`, installs the pinned PowerShell Gallery modules and scripts, runs the OZO Windows Event Log Provider setup (only if its signature checks out), and creates the `contoso.com` forest.
+2. **Second stage:** adds the reverse lookup zone, authorizes and configures DHCP, creates the `Domain Groups` and `Domain Users` organizational units and moves the default groups and users into them, creates the `C:\Share` folder and SMB share, adds the `\\contoso.com\Share` DFS namespace, and sets the time source. Just after promotion, the DFS Namespace service can refuse the namespace for several minutes, so the stage keeps trying for up to 20 minutes (after waiting up to 10 minutes for `\\contoso.com\SYSVOL`); a slow second stage is normal.
 
 Every step checks first, so a stage can safely run again. A stage that fails doesn't restart the domain controller; it runs again at the next logon, up to three times. After the third failure it stops retrying. To finish by hand, read the logs in `C:\ProgramData\OZO AD Lab`, fix the cause, delete that stage's `stage-<n>-attempts.txt` file there, and run `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.ps1` as Administrator.
 
@@ -82,7 +82,7 @@ The domain controller is the time source for the whole domain. The second stage 
 It first checks that NTP gets out through the host's NAT. If it doesn't, the domain controller keeps the Hyper-V host as its time source. If the change fails part-way, the script turns the Hyper-V provider back on. Either way, the stage never fails over the time source: problems are logged as warnings.
 
 ### Pinned software
-Everything installed from the PowerShell Gallery is pinned to an exact version, and the OZO Windows Event Log Provider setup script runs only if it has a valid signature from the maintainer's code-signing certificates. On the domain controller, a bad signature fails the stage, which is then retried.
+Everything installed from the PowerShell Gallery is pinned to an exact version. Each pinned script is downloaded as its exact Gallery package and installed without its dependencies, which are pinned separately in the table below, and only if it has a valid signature from the maintainer's code-signing certificates. The OZO Windows Event Log Provider setup script's signature is checked again before it runs. On the domain controller, a bad signature fails the stage, which is then retried; on the client, it's logged and the build carries on.
 
 |Item|Version|Installed on|
 |----|-------|------------|
@@ -106,7 +106,7 @@ Windows Setup joins the client to `contoso.com` and lets Setup choose the comput
 3. joins the domain, if Windows Setup's join didn't work (it fails without a message when the domain controller isn't ready yet);
 4. installs the pinned NuGet provider, the OZO and OZOLogger modules and the event log provider setup script, and runs that script only if its signature checks out;
 5. shows a restart message and restarts;
-6. if it joined the domain, restarts once more, two minutes after that startup, so the domain join and Group Policy settle before first use. A one-shot scheduled task (`OZO AD Lab Final Restart`, run as SYSTEM) does this and removes itself first, so it happens only once.
+6. if it joined the domain, restarts once more after it starts again, so the domain join and Group Policy settle before first use. A one-shot scheduled task (`OZO AD Lab Final Restart`, run as SYSTEM) starts two minutes after startup, removes itself, and restarts the client one minute later, so this happens only once.
 
 The client has no retry: a failed step is logged, and the build carries on.
 
@@ -126,7 +126,7 @@ The first time each VM starts from its ISO, Windows Setup shows "Press any key t
 ### The client's restart message
 When its build finishes, the client shows one of two messages before it restarts:
 
-- **"... this computer joined contoso.com. Restarting in 60 seconds, and once more two minutes after that startup, ..."** The client restarts in one minute; about two minutes after it starts again, it shows "OZO AD Lab: one last restart ..." and restarts once more. Wait for that second restart before you sign in.
+- **"... this computer joined contoso.com. Restarting in 60 seconds, and once more about three minutes after that startup, ..."** The client restarts in one minute; about two minutes after it starts again, it shows "OZO AD Lab: one last restart ..." and restarts a minute later. Wait for that second restart before you sign in. If the client couldn't schedule the second restart, the message leaves out "and once more ...", says "finished with errors", and the client restarts only once.
 - **"... this computer did NOT join contoso.com. ..."** The client restarts in ten minutes, which gives you time to read the message. To stop the restart, run `shutdown /a`. The log, `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`, says what went wrong.
 
 If either message says "finished with errors", a later step failed; the log says which.
@@ -188,7 +188,7 @@ See [the OZO Lab change log](CHANGELOG.md).
 ## License
 Copyright (C) 2025-2026 Andy Lievertz.
 
-The files in this repository are free software, released under the [GNU General Public License, version 2](LICENSE) only (SPDX: `GPL-2.0-only`). They come with no warranty, to the extent permitted by law; see sections 11 and 12 of the licence.
+The files in this repository are free software, released under the [GNU General Public License, version 2 only (GPL-2.0-only)](LICENSE). They come with no warranty, to the extent permitted by law; see sections 11 and 12 of the licence.
 
 The Windows installation media and evaluation software that the lab is built from aren't part of this repository. They come from Microsoft, under Microsoft's own licence terms, which this licence doesn't change. Among other things, those terms say that you may not use evaluation software in a production environment or after its evaluation period ends: 180 days for Windows Server 2025 and 90 days for Windows 11 Enterprise. Rebuild the lab for testing as often as you need, but not just to keep using the evaluation software past its evaluation period.
 
@@ -204,4 +204,4 @@ Contoso is a fictitious company that Microsoft uses in its documentation. The la
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.
 
-This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts and fixes), Linny (server build review and fixes, and the static tests), PaulBlart (security review), Dinny (client build and operator-experience review), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test review). The consultant and the agents are all Claude, run with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
+This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, and the static tests), PaulBlart (security review), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.

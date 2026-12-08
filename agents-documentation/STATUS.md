@@ -33,8 +33,9 @@ failure was fixed here (details in [DECISIONS.md](DECISIONS.md) and
   unattended join within seconds of first logon.
 
 **Tests (static):** `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the
-5.1 equivalent: 114/114 (Pshelly, 2026-12-08). Contesta's last audit
-(2026-12-07, 98 tests) was green and sound; D13-D15 tests aren't audited.
+5.1 equivalent: 148/148 (Pshelly, then Commela, 2026-12-08). Contesta's
+audit of 114 (2026-12-08) was green but partly hollow; Pshelly's 34 new
+tests fill her gaps and kill all 16 surviving mutants, not yet audited.
 
 ## Blocker
 
@@ -42,9 +43,18 @@ None.
 
 ## Next steps
 
-1. **Contesta** audits and runs the suite (D13, D14, D15 tests are new).
-2. **Commela** reviews the new comments, README client step 6 and the
-   restart-message section, D13's long function header.
+1. **Contesta's audit (2026-12-08, HEAD ecc86bf):** 114/114 on 7 and 5.1,
+   PSSA as accepted. **Green but partly hollow:** 9 of 31 mutants survived,
+   mostly around D13's signer gate, and a never-give-up D14 loop hangs the
+   suite. Pshelly writes her 12 test findings (signer-gate behaviour tests,
+   nupkg id check, already-installed shortcut, server/client pin agreement,
+   runaway guards, D14 early return and SYSVOL wait, D15 registration
+   failure and join state); then Contesta reruns. **Pshelly done**
+   (148/148; new `Get-/Set-OZOLabMachinePath` wrappers so no test can write
+   the real machine Path). **Contesta reruns next.**
+2. **Commela done (2026-12-08):** comments, D13 header, README (step 6
+   timing, restart message, pinned-software signatures, D12/D14 notes),
+   CHANGELOG, Acknowledgements; 148/148 after.
 3. **Pin review before v2.0.0** (the human): every module and script pin in
    both oobeSystem scripts and the README pin table, once the modules are
    brought to the new standard in a separate session.

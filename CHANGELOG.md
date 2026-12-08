@@ -12,10 +12,10 @@
 |2026-Dec-05|2.0.0|Removed: the Windows System Image Manager catalog files (`.clg`); Windows SIM creates them when needed.|
 |2026-Dec-07|2.0.0|Fixed: the domain controller's second stage starts the DHCP Server service if needed and waits (up to 10 minutes) until it answers before configuring DHCP, then restarts it after authorizing it; the first build test failed with `Failed to get DNS setting for DHCP server` because the service wasn't answering yet.|
 |2026-Dec-07|2.0.0|Fixed: the domain controller is named `dc` in the specialize pass of the answer file; newer Windows Server 2025 evaluation media ignored the old setting and gave it a random name, so DHCP never worked. Its first stage now stops, with a message, if the computer isn't named `dc`, and DHCP is configured on the local server.|
-|2026-Dec-08|2.0.0|Fixed: the pinned PowerShell Gallery scripts are installed without their module dependencies (only the pinned modules are installed), so a new Gallery release of a dependency can no longer break or change the build; the domain controller build failed when OZOLogger 1.2.0 was published.|
+|2026-Dec-08|2.0.0|Fixed: the pinned PowerShell Gallery scripts are installed without their module dependencies (only the pinned modules are installed), so a new Gallery release of a dependency can no longer break or change the build, and each script's signature is checked before it's installed; the domain controller build failed when OZOLogger 1.2.0 was published.|
 |2026-Dec-08|2.0.0|Changed: OZOLogger is pinned to 1.2.0 on both machines.|
 |2026-Dec-08|2.0.0|Fixed: the domain controller's second stage waits for SYSVOL, restarts the DFS Namespace service once and retries creating `\\contoso.com\Share` every 30 seconds for up to 20 minutes; a fresh build failed with `One or more parameter values passed to the method were invalid` because the service wasn't ready to accept domain roots yet.|
-|2026-Dec-08|2.0.0|Changed: a client that joined the domain restarts once more, two minutes after the restart at the end of its build, so the domain join and Group Policy settle before first use.|
+|2026-Dec-08|2.0.0|Changed: a client that joined the domain restarts once more after the restart at the end of its build (about three minutes after it starts again), so the domain join and Group Policy settle before first use.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|

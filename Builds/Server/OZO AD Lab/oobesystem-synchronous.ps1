@@ -101,7 +101,7 @@ Function Test-OZOLabSignature {
 
 # Remove-OZOLabUnpinnedModule function
 Function Remove-OZOLabUnpinnedModule {
-    # Removes any other version of a pinned module that PowerShellGet installed, such as the latest version pulled in as an unversioned dependency of a pinned script, so the build loads the pinned version; returns the names of installed modules that aren't pinned at all
+    # Removes any other version of a pinned module that PowerShellGet installed, such as one pulled in as a dependency, so the build loads the pinned version; returns the names of installed modules that aren't pinned at all
     # Iterate over the pinned modules; remove every other version that PowerShellGet installed
     ForEach ($Name in $GalleryModules.Keys) {
         Get-InstalledModule -Name $Name -AllVersions -ErrorAction SilentlyContinue | Where-Object { [Version][String]$_.Version -ne [Version]$GalleryModules[$Name] } | ForEach-Object {
@@ -115,9 +115,23 @@ Function Remove-OZOLabUnpinnedModule {
     Return @(Get-InstalledModule -ErrorAction SilentlyContinue | Where-Object { @($GalleryModules.Keys) -notcontains $_.Name } | ForEach-Object { [String]$_.Name } | Sort-Object -Unique)
 }
 
+# Get-OZOLabMachinePath function
+Function Get-OZOLabMachinePath {
+    # Returns the machine Path environment variable; a function of its own, so the tests can replace it
+    Return [Environment]::GetEnvironmentVariable("Path", "Machine")
+}
+
+# Set-OZOLabMachinePath function
+Function Set-OZOLabMachinePath {
+    # Sets the machine Path environment variable; a function of its own, so the tests can replace it and never write the real one
+    # Parameters
+    Param ([Parameter(Mandatory = $true)][String]$Value)
+    [Environment]::SetEnvironmentVariable("Path", $Value, "Machine")
+}
+
 # Install-OZOLabGalleryScript function
 Function Install-OZOLabGalleryScript {
-    # Installs one pinned script from the PowerShell Gallery without its dependencies: Install-Script and Save-Script resolve a script's unversioned RequiredModules to the latest Gallery release even when a pinned version is installed, so a new module release broke the build (OZOLogger 1.2.0, 2026-12-08); the pinned modules are installed separately. Downloads the package, checks its id, version and signature, then copies the script to the AllUsers scripts folder; throws on any failure
+    # Installs one pinned script from the PowerShell Gallery without its dependencies, because Install-Script and Save-Script resolve its unversioned RequiredModules to the latest Gallery release even when a pinned version is installed (OZOLogger 1.2.0 broke the build that way on 2026-12-08); downloads the exact package, checks its id, version and signature, copies the script to the AllUsers scripts folder and adds that folder to the machine Path; throws on any failure, and the pinned modules are installed separately
     # Parameters
     Param (
         [Parameter(Mandatory = $true)][String]$Name,
@@ -136,6 +150,7 @@ Function Install-OZOLabGalleryScript {
     $WorkDir = Join-Path -Path $Env:TEMP -ChildPath ("OZOLab-" + $Name + "-" + $Version)
     If ((Test-Path -LiteralPath $WorkDir) -eq $true) { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction Stop }
     New-Item -ItemType Directory -Path $WorkDir -ErrorAction Stop | Out-Null
+    # Try to download, check and copy the script; remove the working folder whatever happens
     Try {
         # Download the exact package version from the PowerShell Gallery and expand it
         $Package = Join-Path -Path $WorkDir -ChildPath "package.zip"
@@ -150,14 +165,15 @@ Function Install-OZOLabGalleryScript {
         # Copy the script to the AllUsers scripts folder
         New-Item -ItemType Directory -Path $ScriptsDir -Force -ErrorAction Stop | Out-Null
         Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+        # Success; say so
         Write-Host ("Installed script " + $Name + " " + $Version + " without its dependencies.")
     } Finally {
         # Remove the working folder
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
-    # Determine if the scripts folder is missing from the machine path, as Install-Script would have added it; add it
-    $MachinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
-    If (@($MachinePath -split ";") -notcontains $ScriptsDir) { [Environment]::SetEnvironmentVariable("Path", ($MachinePath.TrimEnd(";") + ";" + $ScriptsDir), "Machine") }
+    # Read the machine Path; determine if the scripts folder is missing from it, as Install-Script would have added it, and add it
+    $MachinePath = Get-OZOLabMachinePath
+    If (@($MachinePath -split ";") -notcontains $ScriptsDir) { Set-OZOLabMachinePath -Value ($MachinePath.TrimEnd(";") + ";" + $ScriptsDir) }
 }
 
 # Invoke-OZOLabW32tm function
@@ -353,6 +369,7 @@ Function Wait-OZOLabDfsnRoot {
     Do {
         # Determine if SYSVOL is reachable; stop waiting
         If ((Test-Path -LiteralPath "\\contoso.com\SYSVOL") -eq $true) { Write-Host "\\contoso.com\SYSVOL is reachable."; Break }
+        # SYSVOL isn't reachable yet; wait and check again
         Write-Host "Waiting for \\contoso.com\SYSVOL..."
         Start-Sleep -Seconds 15
     } While ((Get-Date) -lt $SysvolDeadline)
@@ -363,6 +380,7 @@ Function Wait-OZOLabDfsnRoot {
     [Int32]$Try = 0
     # Iterate until the root exists or the deadline passes
     Do {
+        # Count this try, then try to add the root
         $Try++
         Try {
             # Determine if the root now exists (an earlier try may have created it); otherwise add it
