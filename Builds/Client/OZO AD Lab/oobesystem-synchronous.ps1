@@ -4,7 +4,7 @@
     .SYNOPSIS
     Configures the lab client at its first logon.
     .DESCRIPTION
-    Windows Setup runs this script at the first logon (FirstLogonCommands), as the local Administrator. It sets the first-logon experience, waits for the domain controller and joins contoso.com if the unattended join didn't, installs the pinned Gallery items, runs the signed event log provider setup, and restarts with a message that says whether the client joined the domain. The client has no retry: a failed step is logged and the build continues.
+    Windows Setup runs this script at the first logon (FirstLogonCommands), as the local Administrator. It sets the first-logon experience, waits for the domain controller and joins contoso.com if the unattended join didn't, installs the pinned Gallery items, runs the signed event log provider setup, and restarts with a message that says whether the client joined the domain. A client that joined restarts once more, two minutes after that startup, through a one-shot scheduled task that removes itself. The client has no retry: a failed step is logged and the build continues.
 #>
 
 # Parameters
@@ -30,6 +30,9 @@ $DomainName        = "contoso.com"
 $DomainWaitMinutes = 45
 # Set the pinned NuGet package provider version, as in specialize-synchronous.ps1; bump both together, never float
 $NuGetProviderVersion = "2.8.5.208"
+# Set the one-shot final restart task and its marker
+$FinalRestartTaskName = "OZO AD Lab Final Restart"
+$FinalRestartMarker   = "C:\ProgramData\OZO AD Lab\final-restart-registered.done"
 
 # FUNCTIONS
 # Test-OZOLabSignature function
@@ -127,20 +130,41 @@ Function Install-OZOLabGalleryScript {
 
 # Get-OZOLabRestartPlan function
 Function Get-OZOLabRestartPlan {
-    # Returns the restart message and delay: one minute after a clean join, or ten minutes (time to read the message and cancel) when the client didn't join; the message says "finished with errors" when a step failed
+    # Returns the restart message and delay: one minute (and, when the final restart is registered, a note that one more follows) after a clean join, or ten minutes (time to read the message and cancel) when the client didn't join; the message says "finished with errors" when a step failed
     # Parameters
-    Param ([Parameter(Mandatory = $true)][Boolean]$Joined, [Parameter(Mandatory = $true)][Boolean]$HadErrors)
+    Param ([Parameter(Mandatory = $true)][Boolean]$Joined, [Parameter(Mandatory = $true)][Boolean]$HadErrors, [Boolean]$FinalRestart = $false)
     # Set the outcome word
     [String]$Finished = "finished"
     # Determine if a step failed; say so
     If ($HadErrors -eq $true) { $Finished = "finished with errors" }
+    # Determine if one more restart follows; say so
+    [String]$Then = ""
+    If ($FinalRestart -eq $true) { $Then = ", and once more two minutes after that startup, so the domain join and Group Policy settle" }
     # Determine if the client joined
     If ($Joined -eq $true) {
         # Client joined; restart in one minute
-        Return [PSCustomObject]@{ Seconds = 60; Message = ("OZO AD Lab client setup is " + $Finished + ", and this computer joined " + $DomainName + ". Restarting in 60 seconds.") }
+        Return [PSCustomObject]@{ Seconds = 60; Message = ("OZO AD Lab client setup is " + $Finished + ", and this computer joined " + $DomainName + ". Restarting in 60 seconds" + $Then + ".") }
     }
     # Client didn't join; restart in ten minutes, with where to find the fix
     Return [PSCustomObject]@{ Seconds = 600; Message = ("OZO AD Lab client setup is " + $Finished + ", but this computer did NOT join " + $DomainName + ". The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a") }
+}
+
+# Register-OZOLabFinalRestart function
+Function Register-OZOLabFinalRestart {
+    # Registers a one-shot startup task that restarts the client once more after the restart at the end of this script, so the domain join and computer Group Policy settle before first use; the task removes itself before it restarts, and a marker makes sure it is registered only once, even if this script runs again; returns $true when the task is registered (a rerun after it has run returns $false)
+    # Determine if the final restart was registered before; do nothing
+    If ((Test-Path -LiteralPath $FinalRestartMarker -PathType Leaf) -eq $true) { Write-Host "The final restart was registered before; not registering it again."; Return ($null -ne (Get-ScheduledTask -TaskName $FinalRestartTaskName -ErrorAction SilentlyContinue)) }
+    # Build the task's command: remove the task first, so it can never run twice, then restart with a visible message
+    $Command = "Unregister-ScheduledTask -TaskName '" + $FinalRestartTaskName + "' -Confirm:`$false; & shutdown.exe /r /t 60 /c 'OZO AD Lab: one last restart so the domain join and Group Policy settle. Restarting in 60 seconds.'"
+    $Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument ("-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command)))
+    # Run it as SYSTEM two minutes after the next startup, whether or not anyone logs on
+    $Trigger = New-ScheduledTaskTrigger -AtStartup
+    $Trigger.Delay = "PT2M"
+    Register-ScheduledTask -TaskName $FinalRestartTaskName -Trigger $Trigger -Action $Action -User "SYSTEM" -RunLevel Highest -Force -ErrorAction Stop | Out-Null
+    # Record that it was registered
+    New-Item -Path $FinalRestartMarker -ItemType File -Force | Out-Null
+    Write-Host "Registered one more restart after the next startup."
+    Return $true
 }
 
 # Set-OZOLabRegistryValue function
@@ -307,8 +331,21 @@ If ((Test-OZOLabSignature -Path $EventLogSetupPath) -eq $true) {
     Write-Error -Message ("Refusing to run " + $EventLogSetupPath + ": it's missing, its signature isn't valid or its signer isn't allowed.") -ErrorAction Continue
     $HadErrors = $true
 }
+# Determine if the client joined; register the one more restart after the next startup (a client that didn't join gets none: it is joined by hand with Add-Computer -Restart)
+[Boolean]$FinalRestart = $false
+If ($Joined -eq $true) {
+    # Client joined; try to register it
+    Try {
+        $FinalRestart = [Boolean](Register-OZOLabFinalRestart)
+        # Success
+    } Catch {
+        # Failure; log the error and record it
+        Write-Error -Message ("Unable to register the final restart: " + $_.Exception.Message) -ErrorAction Continue
+        $HadErrors = $true
+    }
+}
 # Say what happens next, in the transcript and on screen
-$RestartPlan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors
+$RestartPlan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors -FinalRestart $FinalRestart
 Write-Host $RestartPlan.Message
 # Stop the transcript
 Stop-Transcript

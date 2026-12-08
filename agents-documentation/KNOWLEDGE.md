@@ -69,3 +69,12 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
 ## Audit gap tests (2026-12-07)
 
 - `Wait-OZOLabDhcpServer` is tested by behaviour: the function is loaded from the AST, `Get-Date` is mocked to jump 11 minutes per call, `Get-Service` throws; the test expects "The DHCP server didn't answer within 10 minutes." Mutant Throw→Write-Host fails it. The D12 guard test checks statement order in `Invoke-OZOLabFirstBoot`'s end block; mutant (guard moved after the RDP lines) fails it. **Verified** (Pshelly). Mutant runs in an export fail the `.clg` test as well; that is expected outside a repo.
+
+## DFS root after the promotion boot (2026-12-08)
+
+- Seen and diagnosed by Linny: `\\contoso.com\Share` creation failed with MI RESULT 4 about 6 minutes after the promotion boot, succeeded ~15 minutes later unchanged; details in `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, "DFS Namespace after a fresh build (2026-12-08)". Fix D14 (Pshelly): `Wait-OZOLabDfsnRoot`. The transcript line `The DFS root \\contoso.com\Share exists after N tries.` measures the delay: record N at the next rebuild. Not yet run in a build.
+- Tests (Pshelly, 2026-12-08): 3 for D14 (call site and order; behaviour: fails twice then succeeds, one Dfs restart, logs; behaviour: `Get-Date` jumps 11 min per call, expects the throw with `20 minutes (2 tries)`), 2 for D15 (call guarded by ` -eq True` and before the restart plan; behaviour with the real `New-ScheduledTask*` object builders and a mocked `Register-ScheduledTask`: boot trigger, `PT2M`, SYSTEM, decoded command unregisters before `shutdown`, rerun registers nothing), plus a new restart-message case. 11 fail on the old scripts (exit 11); 114/114 on 7 and 5.1, exit 0. The D15 behaviour test needs the ScheduledTasks module (Windows).
+
+## Client final restart (D15, 2026-12-08)
+
+- Task `OZO AD Lab Final Restart`, marker `C:\ProgramData\OZO AD Lab\final-restart-registered.done`. Not yet run in a build: check at the next client build that the task fires ~2 min after the first restart, removes itself, and the client comes back once more. Whether autologon still happens after the extra restart (`LogonCount` 1) is **unverified**.

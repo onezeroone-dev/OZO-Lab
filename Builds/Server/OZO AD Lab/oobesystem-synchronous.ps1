@@ -341,6 +341,45 @@ Function Wait-OZOLabDhcpServer {
     Throw ("The DHCP server didn't answer within " + $TimeoutMinutes + " minutes.")
 }
 
+# Wait-OZOLabDfsnRoot function
+Function Wait-OZOLabDfsnRoot {
+    # Adds the \\contoso.com\Share domain root, retrying until the DFS Namespace service accepts it; after the promotion boot the service may have started before AD DS and SYSVOL were ready, and it then rejects domain roots ("One or more parameter values passed to the method were invalid") until its view refreshes, which took about 15 minutes on 2026-12-08
+    # Parameters
+    Param ([Int32]$TimeoutMinutes = 20, [Int32]$SysvolTimeoutMinutes = 10, [Int32]$IntervalSeconds = 30)
+    # Determine if the root already exists; nothing to do
+    If ($null -ne (Get-DfsnRoot -Path "\\contoso.com\Share" -ErrorAction SilentlyContinue)) { Write-Host "The DFS root \\contoso.com\Share already exists."; Return }
+    # Wait (bounded) for SYSVOL to be reachable through the domain name; carry on regardless, because the retry below is the real bound
+    $SysvolDeadline = (Get-Date).AddMinutes($SysvolTimeoutMinutes)
+    Do {
+        # Determine if SYSVOL is reachable; stop waiting
+        If ((Test-Path -LiteralPath "\\contoso.com\SYSVOL") -eq $true) { Write-Host "\\contoso.com\SYSVOL is reachable."; Break }
+        Write-Host "Waiting for \\contoso.com\SYSVOL..."
+        Start-Sleep -Seconds 15
+    } While ((Get-Date) -lt $SysvolDeadline)
+    # Restart the DFS Namespace service once, so it reads AD DS and SYSVOL as they are now
+    Restart-Service -Name "Dfs" -ErrorAction Stop
+    # Set the deadline and the try counter
+    $Deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    [Int32]$Try = 0
+    # Iterate until the root exists or the deadline passes
+    Do {
+        $Try++
+        Try {
+            # Determine if the root now exists (an earlier try may have created it); otherwise add it
+            If ($null -eq (Get-DfsnRoot -Path "\\contoso.com\Share" -ErrorAction SilentlyContinue)) { New-DfsnRoot -TargetPath "\\dc.contoso.com\Share" -Type "DomainV2" -Path "\\contoso.com\Share" -ErrorAction Stop | Out-Null }
+            # Success; say how many tries it took, so the next rebuild measures the real delay, and return
+            Write-Host ("The DFS root \\contoso.com\Share exists after " + $Try + " tries.")
+            Return
+        } Catch {
+            # Failure; wait and try again
+            Write-Host ("Waiting for DFS Namespace: " + $_.Exception.Message)
+            Start-Sleep -Seconds $IntervalSeconds
+        }
+    } While ((Get-Date) -lt $Deadline)
+    # Deadline passed; throw, so Step-OZOLabAttempt counts the failed stage
+    Throw ("The DFS Namespace service didn't accept the root \\contoso.com\Share within " + $TimeoutMinutes + " minutes (" + $Try + " tries).")
+}
+
 # Invoke-OZOLabFirstBoot function
 Function Invoke-OZOLabFirstBoot {
     # First stage: base settings, pinned Gallery installs, the event log provider and the forest
@@ -472,11 +511,8 @@ Function Invoke-OZOLabSecondBoot {
     # Make sure the DFS Namespace service starts automatically and is running
     Set-Service -Name Dfs -StartupType Automatic
     Start-Service -Name Dfs
-    # Determine if the domain-based DFS root is missing
-    If ($null -eq (Get-DfsnRoot -Path "\\contoso.com\Share" -ErrorAction SilentlyContinue)) {
-        # Root is missing; add it
-        New-DfsnRoot -TargetPath "\\dc.contoso.com\Share" -Type "DomainV2" -Path "\\contoso.com\Share" | Out-Null
-    }
+    # Add the domain-based DFS root, waiting until the DFS Namespace service accepts it
+    Wait-OZOLabDfsnRoot
     # Take the domain's time from public NTP servers rather than the Hyper-V host, if NTP gets out
     Set-OZOLabTimeSource
     # Record that the second stage is done

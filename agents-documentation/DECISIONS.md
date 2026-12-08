@@ -86,3 +86,17 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives:** install the pinned modules first (already done; doesn't help); `Save-Script` then copy (also resolves the latest dependencies); bump OZOLogger to 1.2.0 (fixes today only, and 1.2.0 isn't catalog-signed); `-SkipPublisherCheck` (hides a real signer change).
 - **Update 2026-12-08:** the human raised the OZOLogger pin to 1.2.0 in both builds. On a fresh VM there's no earlier version, so the publisher check doesn't apply; the D13 install method stays. Every pin is revisited before the v2.0.0 release.
 - **Revisit if:** the scripts' PSScriptInfo pins its dependencies with versions, or the build moves to PSResourceGet.
+
+## D14: Wait for the DFS Namespace service to accept the domain root (2026-12-08)
+
+- **Decision:** Stage 2 adds `\\contoso.com\Share` through `Wait-OZOLabDfsnRoot`: returns at once if the root exists; waits up to 10 minutes for `\\contoso.com\SYSVOL` (carries on regardless); `Restart-Service Dfs` once; then every 30 s for up to 20 minutes re-checks `Get-DfsnRoot` and tries `New-DfsnRoot -ErrorAction Stop`, logging `Waiting for DFS Namespace: <message>`; logs the number of tries on success; throws after the deadline, so `Step-OZOLabAttempt` counts the stage.
+- **Why:** the 2026-12-08 fresh build failed ~6 minutes after the promotion boot with `One or more parameter values passed to the method were invalid` (MI RESULT 4); Linny ruled out share, ACL, ABE, functional level and stale config, and the same command succeeded ~15 minutes later unchanged. **Inferred** cause: Dfs started before AD DS/SYSVOL were ready. The exact trigger is unknown, so the fix is a bounded wait, not a single precondition check; the try count measures the real delay at the next rebuild.
+- **Alternatives:** one retry after a fixed sleep (guesses the delay); a stage retry at the next logon only (needs a manual logon and costs one of 3 attempts).
+- **Revisit if:** the logged try count shows the restart alone fixes it (tries = 1), or 20 minutes isn't enough.
+
+## D15: One more client restart after a clean join (2026-12-08)
+
+- **Decision:** when the client is in the domain, `Register-OZOLabFinalRestart` registers `OZO AD Lab Final Restart`: an at-startup task, 2-minute delay, run as SYSTEM, that unregisters itself and then runs `shutdown /r /t 60` with a message. Marker `C:\ProgramData\OZO AD Lab\final-restart-registered.done` stops a rerun registering it again. The restart message mentions the second restart only when registration succeeded; a registration failure is logged and sets "finished with errors". A client that didn't join gets no extra restart.
+- **Why:** the human wants the join and Group Policy to settle before first use (did it by hand on 2026-12-08). At startup, not at logon, because `AutoLogon` `LogonCount` is 1, so a later boot may not log on; SYSTEM needs no password. Removing itself before `shutdown` means it can't loop. The not-joined path is fixed by hand with `Add-Computer -Restart`, which already restarts; an extra restart there would only cut into the 10-minute window to read the message.
+- **Alternatives:** RunOnce (needs a logon, and runs as the logged-on user); a longer single delay (doesn't give a second boot for computer policy).
+- **Revisit if:** the human wants the extra restart on the not-joined path too.

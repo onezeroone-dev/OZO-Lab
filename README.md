@@ -46,7 +46,7 @@ Steps 1 and 2 can be done once, by one person, who then hands the two custom ISO
 |`Builds/Server/OZO AD Lab/ozo-ad-lab-configuration.json`|The lab's users, groups, organizational units, delegations and Group Policy settings, read by `ozo-ad-manage-directory-objects` and `ozo-ad-manage-delegations`.|
 |`Builds/Client/Autounattend.xml`|The client's Windows Setup answer file. It joins the client to `contoso.com`.|
 |`Builds/Client/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: installs the pinned NuGet package provider, sets the execution policy and enables the local Administrator account.|
-|`Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts.|
+|`Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts, then once more after that startup if it joined.|
 |`ISO`, `WIM`|Empty working folders that `ozo-ad-lab-customize-isos` uses while it builds the ISOs. `ozo-lab-implement-prerequisites` adds a `Mount` folder beside them.|
 |`Media`|Diagrams and screenshots of the lab.|
 |`Tests`|Static tests for the build files; see [Running the tests](#running-the-tests).|
@@ -105,7 +105,8 @@ Windows Setup joins the client to `contoso.com` and lets Setup choose the comput
 2. waits up to 45 minutes for the domain controller, renewing its DHCP lease while it has no address;
 3. joins the domain, if Windows Setup's join didn't work (it fails without a message when the domain controller isn't ready yet);
 4. installs the pinned NuGet provider, the OZO and OZOLogger modules and the event log provider setup script, and runs that script only if its signature checks out;
-5. shows a restart message and restarts.
+5. shows a restart message and restarts;
+6. if it joined the domain, restarts once more, two minutes after that startup, so the domain join and Group Policy settle before first use. A one-shot scheduled task (`OZO AD Lab Final Restart`, run as SYSTEM) does this and removes itself first, so it happens only once.
 
 The client has no retry: a failed step is logged, and the build carries on.
 
@@ -125,7 +126,7 @@ The first time each VM starts from its ISO, Windows Setup shows "Press any key t
 ### The client's restart message
 When its build finishes, the client shows one of two messages before it restarts:
 
-- **"... this computer joined contoso.com. Restarting in 60 seconds."** Everything worked; the client restarts in one minute.
+- **"... this computer joined contoso.com. Restarting in 60 seconds, and once more two minutes after that startup, ..."** The client restarts in one minute; about two minutes after it starts again, it shows "OZO AD Lab: one last restart ..." and restarts once more. Wait for that second restart before you sign in.
 - **"... this computer did NOT join contoso.com. ..."** The client restarts in ten minutes, which gives you time to read the message. To stop the restart, run `shutdown /a`. The log, `C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`, says what went wrong.
 
 If either message says "finished with errors", a later step failed; the log says which.

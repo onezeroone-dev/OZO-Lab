@@ -220,6 +220,45 @@ Describe "Server build" {
         Should -Invoke -CommandName Get-Service -Times 1 -Exactly
         Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly
     }
+    It "adds the DFS root through Wait-OZOLabDfsnRoot, after waiting for ADWS, and never calls New-DfsnRoot directly in the stage (D14)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabSecondBoot" }, $true)
+        @(Get-TestCommand -Ast $Function -Name "Wait-OZOLabDfsnRoot").Count | Should -Be 1
+        @(Get-TestCommand -Ast $Function -Name "New-DfsnRoot").Count | Should -Be 0
+        $Function.Body.Extent.Text.IndexOf("Wait-OZOLabADWS") | Should -BeLessThan $Function.Body.Extent.Text.IndexOf("Wait-OZOLabDfsnRoot")
+    }
+    It "regression: Wait-OZOLabDfsnRoot restarts Dfs once, retries New-DfsnRoot, logs the tries, and succeeds once accepted (D14)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
+        $Function | Should -Not -BeNullOrEmpty
+        $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
+        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
+        $script:Calls = 0
+        Mock -CommandName Get-DfsnRoot -MockWith { $null }
+        Mock -CommandName New-DfsnRoot -MockWith { $script:Calls++; If ($script:Calls -lt 3) { throw "One or more parameter values passed to the method were invalid." } }
+        Mock -CommandName Test-Path -MockWith { $true }
+        Mock -CommandName Restart-Service -MockWith { }
+        Mock -CommandName Start-Sleep -MockWith { }
+        Mock -CommandName Write-Host -MockWith { }
+        { Wait-OZOLabDfsnRoot } | Should -Not -Throw
+        Should -Invoke -CommandName Restart-Service -Times 1 -Exactly -ParameterFilter { $Name -eq "Dfs" }
+        Should -Invoke -CommandName New-DfsnRoot -Times 3 -Exactly
+        Should -Invoke -CommandName Write-Host -Times 2 -Exactly -ParameterFilter { $Object -like "Waiting for DFS Namespace: One or more parameter values*" }
+        Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like "*after 3 tries*" }
+    }
+    It "regression: Wait-OZOLabDfsnRoot throws when the root isn't accepted by the deadline (D14)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
+        $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
+        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
+        $script:Clock = [DateTime]"2026-01-01T00:00:00"
+        Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
+        Mock -CommandName Get-DfsnRoot -MockWith { $null }
+        Mock -CommandName New-DfsnRoot -MockWith { throw "One or more parameter values passed to the method were invalid." }
+        Mock -CommandName Test-Path -MockWith { $true }
+        Mock -CommandName Restart-Service -MockWith { }
+        Mock -CommandName Start-Sleep -MockWith { }
+        Mock -CommandName Write-Host -MockWith { }
+        { Wait-OZOLabDfsnRoot } | Should -Throw -ExpectedMessage "The DFS Namespace service didn't accept the root \\contoso.com\Share within 20 minutes (2 tries)."
+        Should -Invoke -CommandName New-DfsnRoot -Times 2 -Exactly
+    }
     It "chooses the stage from markers and the domain role, not from the transcript" {
         $Oobe | Should -Not -Match 'Test-Path -Path "C:\\ProgramData\\OZO AD Lab\\oobesystem-synchronous\.log"'
         $Oobe | Should -Match 'stage-1-forest-installed\.done'
@@ -354,8 +393,39 @@ Describe "Client build" {
         $Oobe | Should -Match 'Write-Error -Message \("No domain controller for '
         $Oobe | Should -Match 'Add-Computer -DomainName " \+ \$DomainName \+ " -Credential CONTOSO\\Administrator -Restart'
     }
+    It "registers the one-shot final restart only when the client joined, before the restart plan (D15)" {
+        $Calls = @(Get-TestCommand -Ast $OobeAst -Name "Register-OZOLabFinalRestart")
+        $Calls.Count | Should -Be 1
+        $Node = $Calls[0]
+        While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.IfStatementAst]) { $Node = $Node.Parent }
+        $Node.Clauses[0].Item1.Extent.Text | Should -Be '$Joined -eq $true'
+        $Calls[0].Extent.StartOffset | Should -BeLessThan $Oobe.IndexOf('$RestartPlan = Get-OZOLabRestartPlan')
+    }
+    It "regression: the final restart task runs at startup as SYSTEM, removes itself before restarting, and is registered once (D15)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Register-OZOLabFinalRestart" }, $true)
+        $Function | Should -Not -BeNullOrEmpty
+        $null = New-Item -Path "Function:\script:Register-OZOLabFinalRestart" -Value $Function.Body.GetScriptBlock() -Force
+        ForEach ($Stub in @("New-ScheduledTaskAction", "New-ScheduledTaskTrigger", "Register-ScheduledTask", "Get-ScheduledTask")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
+        $script:FinalRestartTaskName = "OZO AD Lab Final Restart"
+        $script:FinalRestartMarker = Join-Path -Path $TestDrive -ChildPath "final.done"
+        $script:Action = $null
+        # The real New-ScheduledTaskAction and New-ScheduledTaskTrigger only build objects; Register-ScheduledTask is mocked and captures them
+        Mock -CommandName Register-ScheduledTask -MockWith { $script:Action = $Action[0].Arguments; $script:Trigger = $Trigger[0] }
+        Mock -CommandName Get-ScheduledTask -MockWith { $null }
+        Mock -CommandName Write-Host -MockWith { }
+        Register-OZOLabFinalRestart | Should -BeTrue
+        $script:Trigger.CimClass.CimClassName | Should -Be "MSFT_TaskBootTrigger"
+        $script:Trigger.Delay | Should -Be "PT2M"
+        Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly -ParameterFilter { $User -eq "SYSTEM" -and $TaskName -eq "OZO AD Lab Final Restart" }
+        $Command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($script:Action -split ' ')[-1]))
+        $Command.IndexOf("Unregister-ScheduledTask -TaskName 'OZO AD Lab Final Restart'") | Should -BeGreaterThan -1
+        $Command.IndexOf("Unregister-ScheduledTask") | Should -BeLessThan $Command.IndexOf("shutdown.exe /r")
+        # A rerun finds the marker and registers nothing; the task has already run and removed itself, so it reports $false
+        Register-OZOLabFinalRestart | Should -BeFalse
+        Should -Invoke -CommandName Register-ScheduledTask -Times 1 -Exactly
+    }
     It "restarts with the planned delay and message, and falls back to Restart-Computer only if that fails" {
-        $Oobe | Should -Match '\$RestartPlan = Get-OZOLabRestartPlan -Joined \$Joined -HadErrors \$HadErrors'
+        $Oobe | Should -Match '\$RestartPlan = Get-OZOLabRestartPlan -Joined \$Joined -HadErrors \$HadErrors -FinalRestart \$FinalRestart'
         $Shutdown = @(Get-TestCommand -Ast $OobeAst -Name "shutdown.exe")
         $Shutdown.Count | Should -Be 1
         $Shutdown[0].Extent.Text | Should -Be '& shutdown.exe /r /t $RestartPlan.Seconds /c $RestartPlan.Message'
@@ -399,10 +469,11 @@ Describe "Client restart message" {
     It "joined=<Joined>, errors=<HadErrors>: waits <Seconds> seconds and says so" -ForEach @(
         @{ Joined = $true; HadErrors = $false; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds." }
         @{ Joined = $true; HadErrors = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished with errors, and this computer joined contoso.com. Restarting in 60 seconds." }
+        @{ Joined = $true; HadErrors = $false; FinalRestart = $true; Seconds = 60; Message = "OZO AD Lab client setup is finished, and this computer joined contoso.com. Restarting in 60 seconds, and once more two minutes after that startup, so the domain join and Group Policy settle." }
         @{ Joined = $false; HadErrors = $false; Seconds = 600; Message = "OZO AD Lab client setup is finished, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
         @{ Joined = $false; HadErrors = $true; Seconds = 600; Message = "OZO AD Lab client setup is finished with errors, but this computer did NOT join contoso.com. The log and the command to fix it are in C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log. To stop the restart, run: shutdown /a" }
     ) {
-        $Plan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors
+        $Plan = Get-OZOLabRestartPlan -Joined $Joined -HadErrors $HadErrors -FinalRestart ($FinalRestart -eq $true)
         $Plan.Seconds | Should -Be $Seconds
         $Plan.Message | Should -BeExactly $Message
         $Plan.Message.Length | Should -BeLessThan 512 -Because "shutdown.exe /c accepts at most 512 characters"

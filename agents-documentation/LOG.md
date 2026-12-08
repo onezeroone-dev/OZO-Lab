@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (DFS root wait and client final restart)
+
+- Agents: consultant, Pshelly (from Linny's DFS diagnosis)
+- D14: `Wait-OZOLabDfsnRoot` in the DC's stage 2. D15: one-shot final restart on a joined client; README updated.
+- Tests: 5 new and 1 case added; 11 fail on the old scripts; 114/114 on PowerShell 7 and 5.1, exit 0. Not yet run in a build.
+
 ## 2026-12-08 (OZOLogger pin 1.2.0)
 
 - Agents: consultant, Pshelly
