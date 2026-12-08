@@ -93,7 +93,7 @@ Everything installed from the PowerShell Gallery is pinned to an exact version, 
 |OZO|1.8.0|Both|
 |OZOAD|1.0.0|Domain controller|
 |OZOFiles|1.1.0|Domain controller|
-|OZOLogger|1.1.0|Both|
+|OZOLogger|1.2.0|Both|
 |ozo-ad-manage-delegations|0.0.1|Domain controller|
 |ozo-ad-manage-directory-objects|0.0.1|Domain controller|
 |ozo-windows-event-log-provider-setup|1.0.1|Both|

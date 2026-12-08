@@ -28,7 +28,7 @@ $GalleryModules = [Ordered]@{
     "OZO"          = "1.8.0"
     "OZOAD"        = "1.0.0"
     "OZOFiles"     = "1.1.0"
-    "OZOLogger"    = "1.1.0"
+    "OZOLogger"    = "1.2.0"
 }
 $GalleryScripts = [Ordered]@{
     "ozo-ad-manage-delegations"            = "0.0.1"

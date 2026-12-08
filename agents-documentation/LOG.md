@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (OZOLogger pin 1.2.0)
+
+- Agents: consultant, Pshelly
+- Human's decision: OZOLogger pinned to 1.2.0 in both oobeSystem scripts and the README. Rechecked: 1.2.0 `.psd1` NotSigned (no signature block), `.psm1` Valid Sectigo. All pins revisited before v2.0.0.
+
 ## 2026-12-08 (build test: OZOLogger 1.2.0 broke stage 1)
 
 - Agents: consultant, Pshelly

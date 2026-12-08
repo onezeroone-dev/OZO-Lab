@@ -59,6 +59,8 @@ None.
 - M3 (lab VMs reach the LAN through WinNAT) is **Inferred**. The test is in
   `~/Git/Orchestrator/claude/labs/ozo-linux-lab.md`.
 
+- Before the v2.0.0 release: revisit every module and script pin in every OZO Lab script; the human is bringing the modules up to a new standard in a separate session, and most get a minor bump (2026-12-08).
+
 ## Open questions
 
 - None for the human. Not scheduled (Linny, outside scope):
