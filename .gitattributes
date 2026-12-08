@@ -1,0 +1,3 @@
+# Line endings: this is a Windows project, so text files are checked out with
+# CRLF on every OS. Git stores them with LF; Git decides which files are text.
+* text=auto eol=crlf
