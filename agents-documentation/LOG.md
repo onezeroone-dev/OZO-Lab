@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-07 (build test: DHCP wait fix)
+
+- Agents: consultant, Pshelly
+- The first build test failed on the DC in stage 2: `Set-DhcpServerv4DnsSetting` couldn't reach the DHCP server (RPC unavailable). Added `Wait-OZOLabDhcpServer` and a restart after authorization (D11); 3 static tests, 95/95 on 7 and 5.1.
+- Added `.gitattributes` (`* text=auto eol=crlf`) and renormalized, in its own commit. KNOWLEDGE M2 item (3) verified in the build.
+
 ## 2026-12-05 (OZO Lab rework, phase 2 step 4: Contesta's audit)
 
 - Agents: consultant, Contesta, Pshelly, Commela

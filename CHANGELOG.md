@@ -10,6 +10,7 @@
 |2026-Dec-05|2.0.0|Added: the client waits up to 45 minutes for the domain controller, joins the domain if Windows Setup didn't, sets first-logon policies, and shows a restart message that says whether it joined.|
 |2026-Dec-05|2.0.0|Fixed: DFS Namespaces is installed, so the `\\contoso.com\Share` namespace can be created; the DHCP pool is `172.16.1.101` to `172.16.1.254`; the DHCP server starts after a delay, so Active Directory can confirm its authorization first.|
 |2026-Dec-05|2.0.0|Removed: the Windows System Image Manager catalog files (`.clg`); Windows SIM creates them when needed.|
+|2026-Dec-07|2.0.0|Fixed: the domain controller's second stage starts the DHCP Server service if needed and waits (up to 10 minutes) until it answers before configuring DHCP, then restarts it after authorizing it; the first build test failed with `Failed to get DNS setting for DHCP server` because the service wasn't answering yet.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|

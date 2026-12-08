@@ -66,3 +66,8 @@ supersedes the old one, and note that in the old entry.
 - **Decision:** The configuration JSON's sample contact is "Avery Example", `aexample@contoso.com`, `+1-206-555-0100`, replacing "William Gates".
 - **Why:** Lawra (low risk): a famous real person's name at Microsoft's example domain reads as a reference to him, and `555-0100` to `555-0199` is the range reserved for fiction. The human agreed. The same contact in `OZO-AD-Manage-Directory-Objects`' example JSON is left for that repo's next session.
 
+## D11: Wait for the DHCP server in stage 2 (2026-12-07)
+
+- **Decision:** Stage 2 starts the DHCP Server service if it is stopped and waits (bounded, 10 minutes) for `Get-DhcpServerSetting` to succeed before any DHCP call, and restarts the service after authorizing it, then waits again. The delayed-auto start type stays for later boots.
+- **Why:** The first build test (2026-12-07) failed at `Set-DhcpServerv4DnsSetting` because the service's RPC endpoint wasn't up, the same way the AD cmdlets need `Wait-OZOLabADWS`. The restart makes the authorization check run now instead of at the next boot. Delayed-auto still protects later cold starts from the authorization race.
+- **Revisit if:** a build still fails on DHCP after the wait, or the 10-minute limit proves too short.

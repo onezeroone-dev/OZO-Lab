@@ -275,6 +275,33 @@ Function Wait-OZOLabADWS {
     Throw ("Active Directory Web Services didn't answer within " + $TimeoutMinutes + " minutes.")
 }
 
+# Wait-OZOLabDhcpServer function
+Function Wait-OZOLabDhcpServer {
+    # Starts the DHCP Server service if it is stopped and waits for it to answer, because the DHCP cmdlets fail ("The RPC server is unavailable") until it does; the service may not be running yet at this logon
+    # Parameters
+    Param ([Int32]$TimeoutMinutes = 10)
+    # Set the deadline
+    $Deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    # Iterate until the DHCP server answers or the deadline passes
+    Do {
+        # Try to start the service if needed and read the server settings
+        Try {
+            # Determine if the service isn't running; start it (its start type is left as it is)
+            If ((Get-Service -Name "DHCPServer" -ErrorAction Stop).Status -ne "Running") { Start-Service -Name "DHCPServer" -ErrorAction Stop }
+            Get-DhcpServerSetting -ErrorAction Stop | Out-Null
+            # Success; say so and return
+            Write-Host "The DHCP server is answering."
+            Return
+        } Catch {
+            # Failure; wait and try again
+            Write-Host ("Waiting for the DHCP server: " + $_.Exception.Message)
+            Start-Sleep -Seconds 15
+        }
+    } While ((Get-Date) -lt $Deadline)
+    # Deadline passed; throw
+    Throw ("The DHCP server didn't answer within " + $TimeoutMinutes + " minutes.")
+}
+
 # Invoke-OZOLabFirstBoot function
 Function Invoke-OZOLabFirstBoot {
     # First stage: base settings, pinned Gallery installs, the event log provider and the forest
@@ -331,6 +358,8 @@ Function Invoke-OZOLabSecondBoot {
         # Zone is missing; add it
         Add-DnsServerPrimaryZone -NetworkID "172.16.1.0/24" -ReplicationScope "Forest"
     }
+    # Make sure the DHCP server is running and answering before any DHCP call
+    Wait-OZOLabDhcpServer
     # Add DHCP security groups
     & netsh dhcp add securitygroups
     # Determine if the DHCP server isn't authorized in AD
@@ -344,6 +373,9 @@ Function Invoke-OZOLabSecondBoot {
     & sc.exe config DHCPServer start= delayed-auto
     # Determine if sc.exe failed; throw
     If ($LASTEXITCODE -ne 0) { Throw ("sc.exe config DHCPServer failed with " + $LASTEXITCODE + ".") }
+    # Restart the DHCP Server service so it picks up the security groups and checks its authorization now, then wait for it to answer again
+    Restart-Service -Name "DHCPServer" -ErrorAction Stop
+    Wait-OZOLabDhcpServer
     # Set DHCP Server v4 DNS settings
     Set-DhcpServerv4DnsSetting -ComputerName "dc.contoso.com" -DynamicUpdates "Always" -DeleteDnsRRonLeaseExpiry $True
     # Add the DHCP Server v4 scope; the pool is 172.16.1.101-254, leaving .1-.100 for static addresses

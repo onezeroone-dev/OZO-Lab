@@ -174,6 +174,33 @@ Describe "Server build" {
         $Body.IndexOf("Wait-OZOLabADWS") | Should -BeGreaterThan -1
         $Body.IndexOf("Wait-OZOLabADWS") | Should -BeLessThan $Body.IndexOf("Get-DnsServerZone")
     }
+    It "waits for the DHCP server before the first DHCP call in the second stage" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabSecondBoot" }, $true)
+        $Body = $Function.Body.Extent.Text
+        $Wait = $Body.IndexOf("Wait-OZOLabDhcpServer")
+        $Wait | Should -BeGreaterThan -1
+        ForEach ($Call in @("netsh dhcp", "Get-DhcpServerInDC", "Add-DhcpServerInDC", "Set-DhcpServerv4DnsSetting", "Get-DhcpServerv4Scope", "Set-DhcpServerv4OptionValue")) {
+            $Wait | Should -BeLessThan $Body.IndexOf($Call) -Because "$Call needs the DHCP server running"
+        }
+    }
+    It "restarts and waits for the DHCP server after authorizing it, before configuring it" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabSecondBoot" }, $true)
+        $Body = $Function.Body.Extent.Text
+        $Restart = $Body.IndexOf('Restart-Service -Name "DHCPServer"')
+        $Restart | Should -BeGreaterThan $Body.IndexOf("Add-DhcpServerInDC")
+        $Body.IndexOf("Wait-OZOLabDhcpServer", $Restart) | Should -BeGreaterThan $Restart
+        $Body.IndexOf("Wait-OZOLabDhcpServer", $Restart) | Should -BeLessThan $Body.IndexOf("Set-DhcpServerv4DnsSetting")
+    }
+    It "starts a stopped DHCP Server service and waits with a bounded timeout" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDhcpServer" }, $true)
+        $Function | Should -Not -BeNullOrEmpty
+        $Body = $Function.Body.Extent.Text
+        $Body | Should -Match 'Start-Service -Name "DHCPServer"'
+        $Body | Should -Match 'Get-DhcpServerSetting'
+        $Body | Should -Match '\$Deadline'
+        $Body | Should -Match 'Throw'
+        $Body | Should -Not -Match 'Set-Service|sc\.exe'
+    }
     It "chooses the stage from markers and the domain role, not from the transcript" {
         $Oobe | Should -Not -Match 'Test-Path -Path "C:\\ProgramData\\OZO AD Lab\\oobesystem-synchronous\.log"'
         $Oobe | Should -Match 'stage-1-forest-installed\.done'
