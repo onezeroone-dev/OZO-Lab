@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (build test: DC name, Gallery pins, DFS, client restart)
+
+- Agents: consultant, Pshelly, Linny, Contesta
+- Real AD builds: the DC came up misnamed (D12), stage 2 hit DHCP by name (D11), `Install-Script` pulled OZOLogger 1.2.0 and PowerShellGet refused it (D13; OZOLogger pinned to 1.2.0), and `New-DfsnRoot` failed right after promotion (Linny diagnosed, created the root by hand; D14 retry). D15 adds a final client restart. The DC finished: both markers, DFS root Online, NTP source; the client joined at once. 114/114; Contesta audited through D12 (green and sound, gaps filled).
+
 ## 2026-12-08 (DFS root wait and client final restart)
 
 - Agents: consultant, Pshelly (from Linny's DFS diagnosis)

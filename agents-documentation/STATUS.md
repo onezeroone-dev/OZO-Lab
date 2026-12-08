@@ -1,34 +1,40 @@
 # Status: resume here
 
-Last handoff: 2026-12-05
+Last handoff: 2026-12-08
 
 Part of the OZO Lab rework (decisions and release order:
 `~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`; cross-repo
-next steps: that folder's `STATUS.md`). This repo was renamed from
-`OZO-AD-Lab` on 2026-12-05. Never create a new repo called `OZO-AD-Lab`.
-Everything inside the AD VMs keeps "AD": the `OZO AD Lab` ISO folder,
-`C:\ProgramData\OZO AD Lab` and the task name. The next release is
-**v2.0.0** (D6). Immutable releases are on (D8).
+next steps: that folder's `STATUS.md`). Renamed from `OZO-AD-Lab` on
+2026-12-05; never create a new repo called `OZO-AD-Lab`. Everything inside
+the AD VMs keeps "AD" (the `OZO AD Lab` folders and task names). Next
+release **v2.0.0** (D6), immutable releases on (D8).
 
-Phase 2 step 4 (documentation, licensing, reviews) is done here:
-- **Pshelly:** the time-source write only warns; a corrupted stage
-  attempt counter now stops the retries instead of looping (PaulBlart's L8
-  follow-up). PaulBlart closed L8 (D2).
-- **Commela:** README, CHANGELOG v2.0.0 rows, comments and help,
-  Acknowledgements (including the Sonic Healthcare thanks).
-- **Lawra:** licence and Microsoft-terms wording, SECURITY.md (reviewed by
-  PaulBlart). Sample contact is now Avery Example (D10).
-- **Dinny:** the new architecture diagram, `Media/ozo-lab-architecture.*`
-  (D9).
+**Build test, 2026-12-07/08:** the first real AD builds since phase 2. Each
+failure was fixed here (details in [DECISIONS.md](DECISIONS.md) and
+[KNOWLEDGE.md](KNOWLEDGE.md)):
+- **D12:** the DC came up as `WIN-…`: build 26100.1742 ignored
+  `ComputerName` in the offlineServicing pass. Now in specialize, plus a
+  stage 1 guard that refuses to promote unless the name is `dc`.
+  **Verified** in the second build (`hostname` = `dc`).
+- **D11:** stage 2 waits for the DHCP server; DHCP cmdlets run locally.
+  **Verified**: DHCP authorized, scope .101-.254.
+- **D13:** `Install-Script` pulled the newest OZOLogger (1.2.0, published
+  2026-12-08) over pinned 1.1.0 and PowerShellGet refused it (publisher
+  check across the SSL.com → Sectigo certificate change). Pinned scripts
+  now come from their exact nupkg with signer checks; OZOLogger is pinned
+  to 1.2.0. **Verified** on the DC with the patched script (1.1.0 pin).
+- **D14:** `New-DfsnRoot` failed ("One or more parameter values … invalid")
+  for several minutes after promotion; Linny proved the config fine and
+  created the root by hand. Now a restart-and-retry wait. Not yet run.
+- **D15:** the client gets one final restart after a successful join (the
+  human's request). Not yet run.
+- Verified on the finished DC: both stage markers, `\\contoso.com\Share`
+  Online, time source `0.pool.ntp.org`, task removed. Client joined by the
+  unattended join within seconds of first logon.
 
-**Tests (static only):** `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1`,
-and the same with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File`.
-Contesta's final official run (2026-12-05) was **green and sound**: 92/92 on 7 and 5.1, exit 0. Her audit found the
-`.clg` test passing vacuously outside git and the comment-pinning test;
-Pshelly fixed both (the `.clg` test now skips unless the repo root is its
-own git top level; a comma-decimal behaviour test replaced the comment pin),
-added count > 0 guards to the AST loops, and made the runner warn about each
-skipped test. PSSA on `Builds` gives only the 4 accepted findings.
+**Tests (static):** `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the
+5.1 equivalent: 114/114 (Pshelly, 2026-12-08). Contesta's last audit
+(2026-12-07, 98 tests) was green and sound; D13-D15 tests aren't audited.
 
 ## Blocker
 
@@ -36,36 +42,29 @@ None.
 
 ## Next steps
 
-1. **Build test from the local `development` branch** (global STATUS step 1):
-   the human hand-fills `C:\ozo-lab` from a `git archive` of this branch
-   (commands: Implement-Prerequisites KNOWLEDGE.md, "Build test with a
-   hand-filled lab folder") and rebuilds the AD lab. Checks on the new DC
-   and client are in the global STATUS.md ("Rebuild-day checks"). Close the
-   write-up's DFSN known issue if `Get-DfsnRoot` works.
-2. **The human:** take `Media/ozo-lab-files.jpg` (Explorer, Details view,
-   dark theme, of `C:\ozo-lab` after extracting) to replace
-   `ozo-ad-lab-files.jpg`. Write-up changes are in
-   `~/Git/Orchestrator/claude/global-projects/ozo-lab/WRITEUP-JOURNAL.md`.
-3. **Release** (global STATUS step 3): set the CHANGELOG date (the
-   `2026-Dec-05` rows are placeholders), `merge-release`, tag **v2.0.0**.
-   This repo goes first; its commit SHA then goes into
-   `ozo-lab-implement-prerequisites` (step 2a there).
+1. **Contesta** audits and runs the suite (D13, D14, D15 tests are new).
+2. **Commela** reviews the new comments, README client step 6 and the
+   restart-message section, D13's long function header.
+3. **Pin review before v2.0.0** (the human): every module and script pin in
+   both oobeSystem scripts and the README pin table, once the modules are
+   brought to the new standard in a separate session.
+4. **Next lab rebuild** (the human; refresh `C:\ozo-lab` from this branch
+   first): read "exists after N tries" in the DC transcript (D14); check
+   the client's final restart about 2 minutes after its first restart, that
+   the task removed itself, and whether autologon still happens (D15).
+5. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
+6. **Release** (global STATUS): CHANGELOG dates, `merge-release`, tag
+   v2.0.0; its SHA then goes into Implement-Prerequisites (step 2a).
 
 ## Done but unverified
 
-- Nothing in `Builds/` has run in a VM since phase 2: stages, retries, the
-  attempt counter, DFSN, DHCP, pins, the signature gate, the module cleanup,
-  the time source, and the client gate and join.
-- M3 (lab VMs reach the LAN through WinNAT) is **Inferred**. The test is in
+- D14 and D15 in a real build; D13's nupkg path on the client.
+- M3 (lab VMs reach the LAN through WinNAT) is **Inferred**; test in
   `~/Git/Orchestrator/claude/labs/ozo-linux-lab.md`.
-
-- Before the v2.0.0 release: revisit every module and script pin in every OZO Lab script; the human is bringing the modules up to a new standard in a separate session, and most get a minor bump (2026-12-08).
 
 ## Open questions
 
-- None for the human. Not scheduled (Linny, outside scope):
-  - the firewall is off on both VMs (now documented in SECURITY.md);
-  - DomainMode and ForestMode are 7;
-  - `krbtgt` and Administrator are moved out of `CN=Users`;
-  - `Remove-NTFSAccess` may have no effect;
-  - `netsh dhcp add securitygroups` runs twice.
+- None for the human. Not scheduled (Linny, outside scope): firewall off on
+  both VMs (documented in SECURITY.md); DomainMode/ForestMode 7; `krbtgt`
+  and Administrator moved out of `CN=Users`; `Remove-NTFSAccess` may have
+  no effect; `netsh dhcp add securitygroups` runs twice.
