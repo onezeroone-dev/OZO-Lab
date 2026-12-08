@@ -205,6 +205,46 @@ Describe "Event log provider setup in the <Role> oobeSystem script" -ForEach $Oo
     }
 }
 
+Describe "Machine Path wrappers in the <Role> oobeSystem script" -ForEach $OobeScripts {
+    # Static only: the wrappers read and write the real machine Path, so they are never run here; the behaviour tests mock them
+    BeforeAll {
+        $Ast = Get-TestAst -Path $Path
+        Function Get-TestWrapper {
+            # Returns the named function definition, or throws so a missing function fails the test
+            Param ($Ast, [String]$Name)
+            $Function = $Ast.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name }, $true)
+            If ($null -eq $Function) { Throw ("The script has no " + $Name + " function.") }
+            Return $Function
+        }
+    }
+    It "Set-OZOLabMachinePath takes one parameter, Value, and its body is exactly the machine-scope SetEnvironmentVariable call" {
+        $Function = Get-TestWrapper -Ast $Ast -Name "Set-OZOLabMachinePath"
+        @($Function.Body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) | Should -Be @("Value")
+        $Function.Body.BeginBlock | Should -BeNullOrEmpty
+        $Function.Body.ProcessBlock | Should -BeNullOrEmpty
+        $Statements = @($Function.Body.EndBlock.Statements)
+        $Statements.Count | Should -Be 1
+        $Statements[0].Extent.Text | Should -BeExactly '[Environment]::SetEnvironmentVariable("Path", $Value, "Machine")'
+    }
+    It "Get-OZOLabMachinePath's body is exactly the machine-scope GetEnvironmentVariable call" {
+        $Function = Get-TestWrapper -Ast $Ast -Name "Get-OZOLabMachinePath"
+        $Function.Body.ParamBlock | Should -BeNullOrEmpty
+        $Function.Body.BeginBlock | Should -BeNullOrEmpty
+        $Function.Body.ProcessBlock | Should -BeNullOrEmpty
+        $Statements = @($Function.Body.EndBlock.Statements)
+        $Statements.Count | Should -Be 1
+        $Statements[0].Extent.Text | Should -BeExactly 'Return [Environment]::GetEnvironmentVariable("Path", "Machine")'
+    }
+    It "calls SetEnvironmentVariable nowhere but in Set-OZOLabMachinePath" {
+        $Function = Get-TestWrapper -Ast $Ast -Name "Set-OZOLabMachinePath"
+        # Every member call or reference named SetEnvironmentVariable, static or not, and any string that names it (for a call by reflection or Invoke-Expression)
+        $Uses = @($Ast.FindAll({ Param($Node) ($Node -is [System.Management.Automation.Language.MemberExpressionAst] -and $Node.Member.Extent.Text.Trim('"', "'") -eq "SetEnvironmentVariable") -or ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Node.Value -match "SetEnvironmentVariable") -or ($Node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $Node.Value -match "SetEnvironmentVariable") }, $true))
+        $Outside = @($Uses | Where-Object { $_.Extent.StartOffset -lt $Function.Extent.StartOffset -or $_.Extent.EndOffset -gt $Function.Extent.EndOffset } | ForEach-Object { "line " + $_.Extent.StartLineNumber + ": " + $_.Extent.Text })
+        $Outside | Should -BeNullOrEmpty
+        @($Uses | Where-Object { $_ -is [System.Management.Automation.Language.MemberExpressionAst] }).Count | Should -Be 1
+    }
+}
+
 Describe "Server build" {
     BeforeAll {
         $Specialize = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\specialize-synchronous.ps1") -Raw
@@ -853,6 +893,8 @@ Describe "Server time source" {
         Mock -CommandName Get-ItemProperty -MockWith { [PSCustomObject]@{ NtpServer = $script:Fake.NtpServer; Type = $script:Fake.Type } } -ParameterFilter { $Path -like "*\W32Time\Parameters" }
         Mock -CommandName Set-ItemProperty -MockWith { }
         Mock -CommandName Restart-Service -MockWith { }
+        # Keep the function's progress messages ("The DC now takes its time from ...") out of the test run's output
+        Mock -CommandName Write-Host -MockWith { }
         Mock -CommandName Invoke-OZOLabW32tm -MockWith {
             Switch ($Arguments[0]) {
                 "/stripchart" { [PSCustomObject]@{ ExitCode = $script:Fake.StripExit; Output = $script:Fake.StripOutput } }

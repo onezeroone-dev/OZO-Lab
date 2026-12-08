@@ -33,9 +33,9 @@ failure was fixed here (details in [DECISIONS.md](DECISIONS.md) and
   unattended join within seconds of first logon.
 
 **Tests (static):** `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the
-5.1 equivalent: 148/148 (Pshelly, then Commela, 2026-12-08). Contesta's
-audit of 114 (2026-12-08) was green but partly hollow; Pshelly's 34 new
-tests fill her gaps and kill all 16 surviving mutants, not yet audited.
+5.1 equivalent: 154/154. **Contesta (2026-12-08): green and sound**:
+every mutant from both her audits killed, including the machine-Path
+wrapper bodies (static AST test).
 
 ## Blocker
 
@@ -50,8 +50,10 @@ None.
    nupkg id check, already-installed shortcut, server/client pin agreement,
    runaway guards, D14 early return and SYSVOL wait, D15 registration
    failure and join state); then Contesta reruns. **Pshelly done**
-   (148/148; new `Get-/Set-OZOLabMachinePath` wrappers so no test can write
-   the real machine Path). **Contesta reruns next.**
+   (new `Get-/Set-OZOLabMachinePath` wrappers so no test can write the
+   real machine Path; a static test pins their bodies). **Contesta:
+   green and sound, 154/154.** Optional (Pshelly): extend the stray-write
+   check to `setx /M` and the `Session Manager\Environment` registry key.
 2. **Commela done (2026-12-08):** comments, D13 header, README (step 6
    timing, restart message, pinned-software signatures, D12/D14 notes),
    CHANGELOG, Acknowledgements; 148/148 after.

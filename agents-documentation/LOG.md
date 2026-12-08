@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (round finished: green and sound)
+
+- Agents: consultant, Pshelly, Contesta
+- Contesta's rerun at 148: green and sound; all of her mutants killed (M1-M30 incl. M13 red, not hung; new N1, N5-N7). Gap: Path-wrapper bodies (N2 User scope, N3 Process scope, N4 empty Set) survived.
+- Pshelly added an AST test pinning both wrapper bodies and "no other SetEnvironmentVariable", and mocked `Write-Host` in "Server time source": 154/154. Contesta's quick rerun: green and sound, N2-N4 killed; "no other writes" proven in memory with `Parser::ParseInput` (a file mutant was refused by the auto-mode classifier).
+- Harness and mutant files: scratchpad only (`mutate.ps1`, `mutants.psd1`, `mutants2.psd1`, `mutants3.psd1`, `mutants-n2n4.psd1`); not durable.
+
 ## 2026-12-08 (Contesta audit D13-D15, gaps filled, docs pass)
 
 - Agents: consultant, Contesta, Pshelly, Commela
