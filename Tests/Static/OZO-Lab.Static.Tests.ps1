@@ -91,6 +91,10 @@ Describe "Build script <Name>" -ForEach $BuildScripts {
             Get-TestParameterValue -Command $Command -Name "MinimumVersion" | Should -BeNullOrEmpty -Because $Command.Extent.Text
         }
     }
+    It "never calls Install-Script or Save-Script, which install a script's unversioned module dependencies at their latest Gallery version (OZOLogger 1.2.0 broke the server build, 2026-12-08)" {
+        $Ast = Get-TestAst -Path $Path
+        @(Get-TestCommand -Ast $Ast -Name "Install-Script", "Save-Script") | ForEach-Object { $_.Extent.Text } | Should -BeNullOrEmpty
+    }
     It "installs Gallery modules and scripts only from the PSGallery repository" {
         $Ast = Get-TestAst -Path $Path
         $Commands = @(Get-TestCommand -Ast $Ast -Name "Install-Module", "Install-Script")
@@ -314,9 +318,12 @@ Describe "Client build" {
         $Provider | Should -BeGreaterThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Wait-OZOLabDomainController")
         $Provider | Should -BeLessThan (Get-TestTopLevelOffset -Ast $OobeAst -Name "Install-Module")
     }
-    It "records a failure of <_> for the restart message" -ForEach @("Install-PackageProvider", "Install-Module", "Install-Script") {
-        $Call = @(Get-TestCommand -Ast $OobeAst -Name $_ | Where-Object { $Node = $_.Parent; While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Node = $Node.Parent }; $null -eq $Node })[0]
-        (Get-TestParameterValue -Command $Call -Name "ErrorAction").Extent.Text | Should -Be "Stop"
+    It "records a failure of <_> for the restart message" -ForEach @("Install-PackageProvider", "Install-Module", "Install-OZOLabGalleryScript") {
+        $CommandName = $_
+        $Call = @(Get-TestCommand -Ast $OobeAst -Name $CommandName | Where-Object { $Node = $_.Parent; While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $Node = $Node.Parent }; $null -eq $Node })[0]
+        $Call | Should -Not -BeNullOrEmpty
+        # The cmdlets need -ErrorAction Stop to throw; Install-OZOLabGalleryScript is a simple function that throws on every failure, and has no -ErrorAction
+        If ($CommandName -ne "Install-OZOLabGalleryScript") { (Get-TestParameterValue -Command $Call -Name "ErrorAction").Extent.Text | Should -Be "Stop" }
         $Node = $Call
         While ($null -ne $Node -and $Node -isnot [System.Management.Automation.Language.TryStatementAst]) { $Node = $Node.Parent }
         $Node.CatchClauses[0].Body.Extent.Text | Should -Match '\$HadErrors = \$true'
@@ -413,7 +420,7 @@ Describe "Both builds" {
             Return ($Function.Extent.Text -replace '\r\n', "`n")
         }
     }
-    It "keep identical copies of <_> (M2 item 6: each ISO carries its own copy)" -ForEach @("Test-OZOLabSignature", "Remove-OZOLabUnpinnedModule") {
+    It "keep identical copies of <_> (M2 item 6: each ISO carries its own copy)" -ForEach @("Test-OZOLabSignature", "Remove-OZOLabUnpinnedModule", "Install-OZOLabGalleryScript") {
         $Server = Get-TestFunctionText -Ast $ServerAst -Name $_
         $Server | Should -Not -BeNullOrEmpty
         $Server | Should -BeExactly (Get-TestFunctionText -Ast $ClientAst -Name $_)
@@ -429,8 +436,8 @@ Describe "Both builds" {
         $Uninstall = @(Get-TestCommand -Ast $Function -Name "Uninstall-Module")
         $Uninstall.Count | Should -Be 1
         Get-TestParameterValue -Command $Uninstall[0] -Name "RequiredVersion" | Should -Not -BeNullOrEmpty
-        $LastScriptInstall = (Get-TestCommand -Ast $Ast -Name "Install-Script" | Where-Object { $_.Extent.StartOffset -gt $Function.Extent.EndOffset -or $_.Extent.EndOffset -lt $Function.Extent.StartOffset } | ForEach-Object { $_.Extent.StartOffset } | Measure-Object -Maximum).Maximum
-        # With no Install-Script call the maximum is $null, and any offset is greater than $null
+        $LastScriptInstall = (Get-TestCommand -Ast $Ast -Name "Install-OZOLabGalleryScript" | Where-Object { $_.Extent.StartOffset -gt $Function.Extent.EndOffset -or $_.Extent.EndOffset -lt $Function.Extent.StartOffset } | ForEach-Object { $_.Extent.StartOffset } | Measure-Object -Maximum).Maximum
+        # With no Install-OZOLabGalleryScript call the maximum is $null, and any offset is greater than $null
         $LastScriptInstall | Should -Not -BeNullOrEmpty
         $Calls = @(Get-TestCommand -Ast $Ast -Name "Remove-OZOLabUnpinnedModule")
         $Calls.Count | Should -Be 1
@@ -446,6 +453,47 @@ Describe "Both builds" {
         Mock -CommandName Uninstall-Module -MockWith { }
         @(Remove-OZOLabUnpinnedModule) | Should -Be @("Another", "Transitive")
         Should -Invoke -CommandName Uninstall-Module -Times 0 -Exactly
+    }
+    Context "Install-OZOLabGalleryScript" {
+        BeforeAll {
+            ForEach ($FunctionName in "Test-OZOLabSignature", "Install-OZOLabGalleryScript") {
+                $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $FunctionName }, $true)
+                . ([ScriptBlock]::Create($Function.Extent.Text))
+            }
+        }
+        BeforeEach {
+            $Script:NuspecVersion = "0.0.1"
+            Mock -CommandName Test-Path -MockWith { $false }
+            Mock -CommandName New-Item -MockWith { }
+            Mock -CommandName Remove-Item -MockWith { }
+            Mock -CommandName Invoke-WebRequest -MockWith { }
+            Mock -CommandName Expand-Archive -MockWith { }
+            Mock -CommandName Get-Content -MockWith { '<?xml version="1.0"?><package><metadata><id>ozo-test</id><version>' + $Script:NuspecVersion + '</version></metadata></package>' }
+            Mock -CommandName Test-OZOLabSignature -MockWith { $true }
+            Mock -CommandName Copy-Item -MockWith { }
+        }
+        It "downloads exactly the pinned package version, without dependency resolution" {
+            # Stop at the copy, before the machine path is touched
+            Mock -CommandName Copy-Item -MockWith { Throw "stop here" }
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "stop here"
+            Should -Invoke -CommandName Invoke-WebRequest -Times 1 -Exactly -ParameterFilter { $Uri -eq "https://www.powershellgallery.com/api/v2/package/ozo-test/0.0.1" }
+        }
+        It "throws, and copies nothing, when the package version isn't the pinned one" {
+            $Script:NuspecVersion = "0.0.2"
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "*is ozo-test 0.0.2*"
+            Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
+        }
+        It "throws, and copies nothing, when the signature doesn't check out" {
+            Mock -CommandName Test-OZOLabSignature -MockWith { $false }
+            { Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1" } | Should -Throw "Refusing to install ozo-test 0.0.1*"
+            Should -Invoke -CommandName Copy-Item -Times 0 -Exactly
+        }
+        It "downloads nothing when the pinned version is already installed with a good signature" {
+            Mock -CommandName Test-Path -MockWith { $true }
+            Mock -CommandName Test-ScriptFileInfo -MockWith { [PSCustomObject]@{ Version = [Version]"0.0.1" } }
+            Install-OZOLabGalleryScript -Name "ozo-test" -Version "0.0.1"
+            Should -Invoke -CommandName Invoke-WebRequest -Times 0 -Exactly
+        }
     }
     It "stop the server stage when a module outside the pin table was installed" {
         ($ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabFirstBoot" }, $true)).Body.Extent.Text | Should -Match '(?s)\$Unpinned = @\(Remove-OZOLabUnpinnedModule\)\s*\n\s*If \(\$Unpinned\.Count -gt 0\) \{ Throw'

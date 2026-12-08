@@ -62,14 +62,8 @@ Function Install-OZOLabGalleryItem {
             Install-Module -Name $Name -RequiredVersion $Version -Repository "PSGallery" -Force
         }
     } Else {
-        # Item is a script; determine if that exact version is already installed
-        If ($null -ne (Get-InstalledScript -Name $Name -RequiredVersion $Version -ErrorAction SilentlyContinue)) {
-            # Version is installed; say so
-            Write-Host ("Script " + $Name + " " + $Version + " is already installed.")
-        } Else {
-            # Version is not installed; install it
-            Install-Script -Name $Name -RequiredVersion $Version -Repository "PSGallery" -Force
-        }
+        # Item is a script; install it without its dependencies, unless that exact version is already installed
+        Install-OZOLabGalleryScript -Name $Name -Version $Version
     }
 }
 
@@ -119,6 +113,51 @@ Function Remove-OZOLabUnpinnedModule {
     }
     # Return the names of modules PowerShellGet installed that aren't in the pin table: dependencies that an unpinned version pulled in
     Return @(Get-InstalledModule -ErrorAction SilentlyContinue | Where-Object { @($GalleryModules.Keys) -notcontains $_.Name } | ForEach-Object { [String]$_.Name } | Sort-Object -Unique)
+}
+
+# Install-OZOLabGalleryScript function
+Function Install-OZOLabGalleryScript {
+    # Installs one pinned script from the PowerShell Gallery without its dependencies: Install-Script and Save-Script resolve a script's unversioned RequiredModules to the latest Gallery release even when a pinned version is installed, so a new module release broke the build (OZOLogger 1.2.0, 2026-12-08); the pinned modules are installed separately. Downloads the package, checks its id, version and signature, then copies the script to the AllUsers scripts folder; throws on any failure
+    # Parameters
+    Param (
+        [Parameter(Mandatory = $true)][String]$Name,
+        [Parameter(Mandatory = $true)][String]$Version
+    )
+    # Set the AllUsers scripts folder and the script's path there
+    $ScriptsDir = Join-Path -Path $Env:ProgramFiles -ChildPath "WindowsPowerShell\Scripts"
+    $Destination = Join-Path -Path $ScriptsDir -ChildPath ($Name + ".ps1")
+    # Determine if the pinned version is already there with a good signature
+    If ((Test-Path -LiteralPath $Destination -PathType Leaf) -eq $true -and [String](Test-ScriptFileInfo -LiteralPath $Destination -ErrorAction SilentlyContinue).Version -eq $Version -and (Test-OZOLabSignature -Path $Destination) -eq $true) {
+        # Pinned version is there; say so
+        Write-Host ("Script " + $Name + " " + $Version + " is already installed.")
+        Return
+    }
+    # Set the working folder; determine if one is left from an earlier attempt and remove it, then create it empty
+    $WorkDir = Join-Path -Path $Env:TEMP -ChildPath ("OZOLab-" + $Name + "-" + $Version)
+    If ((Test-Path -LiteralPath $WorkDir) -eq $true) { Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction Stop }
+    New-Item -ItemType Directory -Path $WorkDir -ErrorAction Stop | Out-Null
+    Try {
+        # Download the exact package version from the PowerShell Gallery and expand it
+        $Package = Join-Path -Path $WorkDir -ChildPath "package.zip"
+        Invoke-WebRequest -Uri ("https://www.powershellgallery.com/api/v2/package/" + $Name + "/" + $Version) -OutFile $Package -UseBasicParsing -ErrorAction Stop
+        Expand-Archive -LiteralPath $Package -DestinationPath (Join-Path -Path $WorkDir -ChildPath "content") -ErrorAction Stop
+        # Read the package manifest; determine if its id and version aren't the pinned ones and throw
+        [Xml]$Nuspec = Get-Content -LiteralPath (Join-Path -Path $WorkDir -ChildPath ("content\" + $Name + ".nuspec")) -Raw -ErrorAction Stop
+        If ($Nuspec.package.metadata.id -ne $Name -or $Nuspec.package.metadata.version -ne $Version) { Throw ("The Gallery package for " + $Name + " " + $Version + " is " + $Nuspec.package.metadata.id + " " + $Nuspec.package.metadata.version + ".") }
+        # Determine if the script's signature doesn't check out; throw before copying it
+        $Source = Join-Path -Path $WorkDir -ChildPath ("content\" + $Name + ".ps1")
+        If ((Test-OZOLabSignature -Path $Source) -eq $false) { Throw ("Refusing to install " + $Name + " " + $Version + ": its signature isn't valid or its signer isn't allowed.") }
+        # Copy the script to the AllUsers scripts folder
+        New-Item -ItemType Directory -Path $ScriptsDir -Force -ErrorAction Stop | Out-Null
+        Copy-Item -LiteralPath $Source -Destination $Destination -Force -ErrorAction Stop
+        Write-Host ("Installed script " + $Name + " " + $Version + " without its dependencies.")
+    } Finally {
+        # Remove the working folder
+        Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    # Determine if the scripts folder is missing from the machine path, as Install-Script would have added it; add it
+    $MachinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    If (@($MachinePath -split ";") -notcontains $ScriptsDir) { [Environment]::SetEnvironmentVariable("Path", ($MachinePath.TrimEnd(";") + ";" + $ScriptsDir), "Machine") }
 }
 
 # Invoke-OZOLabW32tm function

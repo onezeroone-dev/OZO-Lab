@@ -78,3 +78,10 @@ supersedes the old one, and note that in the old entry.
 - **Decision:** `ComputerName` `dc` lives in specialize Shell-Setup only (offlineServicing entry removed). Stage 1 throws before any change unless `$Env:COMPUTERNAME` is `dc`. DHCP cmdlets run locally (no `-ComputerName`).
 - **Why:** build 26100.1742 media ignored the offlineServicing name and produced `WIN-8K4D8B9QU4A`, so `dc.contoso.com` never existed. Specialize is the documented, widely used pass; one entry avoids two sources of truth. A forest promoted under a wrong name is expensive to undo, so refusing early is cheaper than repairing. Local DHCP calls don't depend on DNS at all. `Add-DhcpServerInDC -DnsName` and the DFS target keep `dc.contoso.com`, which the guard now guarantees.
 - **Revisit if:** a build still comes up misnamed with the specialize setting.
+
+## D13: Install the pinned Gallery scripts without dependency resolution (2026-12-08)
+
+- **Decision:** Both oobeSystem scripts install the pinned Gallery scripts with `Install-OZOLabGalleryScript` (download the exact package version, check id, version and signer, copy the `.ps1`), never `Install-Script` or `Save-Script`. The pinned modules are installed by `Install-Module -RequiredVersion` as before. OZOLogger stays pinned at 1.1.0; `-SkipPublisherCheck` isn't used.
+- **Why:** `Install-Script` installs a script's unversioned dependencies at their latest Gallery version even when a pinned version is installed, so OZOLogger 1.2.0 (published 2026-12-08) broke stage 1 of the DC build through the publisher check. Pins must make the build reproducible regardless of new releases (D4, PaulBlart M2).
+- **Alternatives:** install the pinned modules first (already done; doesn't help); `Save-Script` then copy (also resolves the latest dependencies); bump OZOLogger to 1.2.0 (fixes today only, and 1.2.0 isn't catalog-signed); `-SkipPublisherCheck` (hides a real signer change).
+- **Revisit if:** the scripts' PSScriptInfo pins its dependencies with versions, or the build moves to PSResourceGet.

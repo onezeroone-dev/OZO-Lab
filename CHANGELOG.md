@@ -12,6 +12,7 @@
 |2026-Dec-05|2.0.0|Removed: the Windows System Image Manager catalog files (`.clg`); Windows SIM creates them when needed.|
 |2026-Dec-07|2.0.0|Fixed: the domain controller's second stage starts the DHCP Server service if needed and waits (up to 10 minutes) until it answers before configuring DHCP, then restarts it after authorizing it; the first build test failed with `Failed to get DNS setting for DHCP server` because the service wasn't answering yet.|
 |2026-Dec-07|2.0.0|Fixed: the domain controller is named `dc` in the specialize pass of the answer file; newer Windows Server 2025 evaluation media ignored the old setting and gave it a random name, so DHCP never worked. Its first stage now stops, with a message, if the computer isn't named `dc`, and DHCP is configured on the local server.|
+|2026-Dec-08|2.0.0|Fixed: the pinned PowerShell Gallery scripts are installed without their module dependencies (only the pinned modules are installed), so a new Gallery release of a dependency can no longer break or change the build; the domain controller build failed when OZOLogger 1.2.0 was published.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|

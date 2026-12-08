@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-08 (build test: OZOLogger 1.2.0 broke stage 1)
+
+- Agents: consultant, Pshelly
+- `Install-Script` pulled the new OZOLogger 1.2.0 as an unversioned dependency of the pinned OZO scripts; the publisher check refused it. Pinned scripts now installed by `Install-OZOLabGalleryScript` without dependency resolution (D13). 10 new or changed tests fail on the old scripts; 108/108 on 7 and 5.1.
+
 ## 2026-12-07 (Contesta's audit gaps)
 
 - Agents: Pshelly
