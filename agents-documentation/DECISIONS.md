@@ -71,3 +71,10 @@ supersedes the old one, and note that in the old entry.
 - **Decision:** Stage 2 starts the DHCP Server service if it is stopped and waits (bounded, 10 minutes) for `Get-DhcpServerSetting` to succeed before any DHCP call, and restarts the service after authorizing it, then waits again. The delayed-auto start type stays for later boots.
 - **Why:** The first build test (2026-12-07) failed at `Set-DhcpServerv4DnsSetting` because the service's RPC endpoint wasn't up, the same way the AD cmdlets need `Wait-OZOLabADWS`. The restart makes the authorization check run now instead of at the next boot. Delayed-auto still protects later cold starts from the authorization race.
 - **Revisit if:** a build still fails on DHCP after the wait, or the 10-minute limit proves too short.
+- **Correction (2026-12-07, later):** the stage 2 failure was caused by the DC being misnamed (D12), not by timing; the 1722 errors came from calls to `dc.contoso.com`, which didn't exist. The wait stays as cheap, bounded insurance, unproven either way.
+
+## D12: Name the DC in specialize and refuse to promote a misnamed one (2026-12-07)
+
+- **Decision:** `ComputerName` `dc` lives in specialize Shell-Setup only (offlineServicing entry removed). Stage 1 throws before any change unless `$Env:COMPUTERNAME` is `dc`. DHCP cmdlets run locally (no `-ComputerName`).
+- **Why:** build 26100.1742 media ignored the offlineServicing name and produced `WIN-8K4D8B9QU4A`, so `dc.contoso.com` never existed. Specialize is the documented, widely used pass; one entry avoids two sources of truth. A forest promoted under a wrong name is expensive to undo, so refusing early is cheaper than repairing. Local DHCP calls don't depend on DNS at all. `Add-DhcpServerInDC -DnsName` and the DFS target keep `dc.contoso.com`, which the guard now guarantees.
+- **Revisit if:** a build still comes up misnamed with the specialize setting.

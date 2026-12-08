@@ -309,6 +309,8 @@ Function Invoke-OZOLabFirstBoot {
     Step-OZOLabAttempt -Stage "1"
     # Register the rerun task first, so a failure below is retried at the next logon
     Register-OZOLabTask
+    # Determine if the computer isn't named dc; throw before anything else, because a forest promoted under the wrong name leaves dc.contoso.com unresolvable and DHCP unauthorized
+    If ($Env:COMPUTERNAME -ne "DC") { Throw ("This computer is named " + $Env:COMPUTERNAME + ", not dc; refusing to promote the forest. Check ComputerName in the specialize pass of the answer file, or run Rename-Computer -NewName dc -Restart; this stage runs again at the next logon.") }
     # Enable Remote Desktop
     Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
     Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
@@ -377,7 +379,7 @@ Function Invoke-OZOLabSecondBoot {
     Restart-Service -Name "DHCPServer" -ErrorAction Stop
     Wait-OZOLabDhcpServer
     # Set DHCP Server v4 DNS settings
-    Set-DhcpServerv4DnsSetting -ComputerName "dc.contoso.com" -DynamicUpdates "Always" -DeleteDnsRRonLeaseExpiry $True
+    Set-DhcpServerv4DnsSetting -DynamicUpdates "Always" -DeleteDnsRRonLeaseExpiry $True
     # Add the DHCP Server v4 scope; the pool is 172.16.1.101-254, leaving .1-.100 for static addresses
     $Scope = Get-DhcpServerv4Scope -ScopeId "172.16.1.0" -ErrorAction SilentlyContinue
     # Determine if the scope is missing
@@ -390,7 +392,7 @@ Function Invoke-OZOLabSecondBoot {
         Set-DhcpServerv4Scope -ScopeId "172.16.1.0" -StartRange "172.16.1.101" -EndRange "172.16.1.254"
     }
     # Set DHCP Server v4 scope options
-    Set-DhcpServerv4OptionValue -OptionID 3 -Value "172.16.1.1" -ScopeId "172.16.1.0" -ComputerName "dc.contoso.com"
+    Set-DhcpServerv4OptionValue -OptionID 3 -Value "172.16.1.1" -ScopeId "172.16.1.0"
     Set-DhcpServerv4OptionValue -DnsDomain "contoso.com" -DnsServer "172.16.1.2"
     # Iterate over the Domain Groups and Domain Users OU names; add each that is missing
     ForEach ($OUName in @("Domain Groups", "Domain Users")) {

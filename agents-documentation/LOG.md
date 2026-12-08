@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-07 (build test: DC misnamed)
+
+- Agents: consultant, Pshelly
+- Real cause of the stage 2 failure: DC named `WIN-8K4D8B9QU4A` (offlineServicing `ComputerName` ignored by build 26100.1742 media). `ComputerName` moved to specialize, stage 1 refuses a wrong name, DHCP cmdlets run locally (D12, D11 corrected). 3 tests; 98/98 on 7 and 5.1.
+
 ## 2026-12-07 (build test: DHCP wait fix)
 
 - Agents: consultant, Pshelly

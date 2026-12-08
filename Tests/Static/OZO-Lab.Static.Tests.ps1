@@ -210,6 +210,37 @@ Describe "Server build" {
     It "keeps the published task name" {
         $Oobe | Should -Match '"OZO AD Lab OOBE System Second Boot"'
     }
+    It "names the computer dc in the specialize pass, and nowhere else" {
+        [Xml]$Xml = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\Autounattend.xml") -Raw
+        $Namespace = New-Object -TypeName System.Xml.XmlNamespaceManager -ArgumentList $Xml.NameTable
+        $Namespace.AddNamespace("u", "urn:schemas-microsoft-com:unattend")
+        $Names = @($Xml.SelectNodes("//u:ComputerName", $Namespace))
+        $Names.Count | Should -Be 1
+        $Names[0].InnerText | Should -BeExactly "dc"
+        $Names[0].ParentNode.GetAttribute("name") | Should -Be "Microsoft-Windows-Shell-Setup"
+        $Names[0].ParentNode.ParentNode.GetAttribute("pass") | Should -Be "specialize"
+    }
+    It "refuses to start stage 1 unless the computer is named dc, before any Gallery install or the forest" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabFirstBoot" }, $true)
+        $Guard = $Function.Body.Find({ Param($Node) $Node -is [System.Management.Automation.Language.IfStatementAst] -and $Node.Clauses[0].Item1.Extent.Text -match 'COMPUTERNAME' }, $true)
+        $Guard | Should -Not -BeNullOrEmpty
+        $Body = $Function.Body.Extent.Text
+        $GuardAt = $Guard.Extent.StartOffset - $Function.Body.Extent.StartOffset
+        $GuardAt | Should -BeLessThan $Body.IndexOf("Install-OZOLabGalleryItem")
+        $GuardAt | Should -BeLessThan $Body.IndexOf("Install-ADDSForest")
+        $Saved = $Env:COMPUTERNAME
+        Try {
+            $Env:COMPUTERNAME = "WIN-8K4D8B9QU4A"
+            { & ([ScriptBlock]::Create($Guard.Extent.Text)) } | Should -Throw "*WIN-8K4D8B9QU4A*not dc*"
+            $Env:COMPUTERNAME = "DC"
+            { & ([ScriptBlock]::Create($Guard.Extent.Text)) } | Should -Not -Throw
+        } Finally {
+            $Env:COMPUTERNAME = $Saved
+        }
+    }
+    It "runs the DHCP cmdlets against the local server, not a hard-coded name" {
+        $Oobe | Should -Not -Match '-ComputerName\s+"dc\.contoso\.com"'
+    }
 }
 
 Describe "Client build" {
