@@ -201,6 +201,21 @@ Describe "Server build" {
         $Body | Should -Match 'Throw'
         $Body | Should -Not -Match 'Set-Service|sc\.exe'
     }
+    It "regression: throws when the DHCP server hasn't answered by the deadline, after waiting" {
+        # Load the function itself and run it with stubs: the server never answers, and the clock passes the deadline after the first try
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDhcpServer" }, $true)
+        $null = New-Item -Path "Function:\script:Wait-OZOLabDhcpServer" -Value $Function.Body.GetScriptBlock() -Force
+        If ($null -eq (Get-Command -Name Get-DhcpServerSetting -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Get-DhcpServerSetting" -Value { Param () } -Force }
+        $script:Clock = [DateTime]"2026-01-01T00:00:00"
+        Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
+        Mock -CommandName Get-Service -MockWith { throw "The RPC server is unavailable" }
+        Mock -CommandName Start-Service -MockWith { }
+        Mock -CommandName Start-Sleep -MockWith { }
+        Mock -CommandName Write-Host -MockWith { }
+        { Wait-OZOLabDhcpServer } | Should -Throw -ExpectedMessage "The DHCP server didn't answer within 10 minutes."
+        Should -Invoke -CommandName Get-Service -Times 1 -Exactly
+        Should -Invoke -CommandName Start-Sleep -Times 1 -Exactly
+    }
     It "chooses the stage from markers and the domain role, not from the transcript" {
         $Oobe | Should -Not -Match 'Test-Path -Path "C:\\ProgramData\\OZO AD Lab\\oobesystem-synchronous\.log"'
         $Oobe | Should -Match 'stage-1-forest-installed\.done'
@@ -228,6 +243,14 @@ Describe "Server build" {
         $GuardAt = $Guard.Extent.StartOffset - $Function.Body.Extent.StartOffset
         $GuardAt | Should -BeLessThan $Body.IndexOf("Install-OZOLabGalleryItem")
         $GuardAt | Should -BeLessThan $Body.IndexOf("Install-ADDSForest")
+        # D12: the guard comes right after counting the attempt and registering the rerun task, before any change to the computer
+        $Statements = @($Function.Body.EndBlock.Statements)
+        $Statements.Count | Should -BeGreaterThan 3
+        @($Statements[0..1] | ForEach-Object { $_.PipelineElements[0].GetCommandName() }) | Should -Be @("Step-OZOLabAttempt", "Register-OZOLabTask")
+        [Object]::ReferenceEquals($Statements[2], $Guard) | Should -BeTrue
+        ForEach ($Change in @("Set-ItemProperty", "reg add", "Set-ExecutionPolicy")) {
+            $Body.IndexOf($Change) | Should -BeGreaterThan $GuardAt -Because "$Change changes the computer"
+        }
         $Saved = $Env:COMPUTERNAME
         Try {
             $Env:COMPUTERNAME = "WIN-8K4D8B9QU4A"

@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-07 (Contesta's audit gaps)
+
+- Agents: Pshelly
+- Tests only: behavioural `Wait-OZOLabDhcpServer` deadline test (stubbed clock passes the deadline; asserts the throw); D12 guard test now requires the guard as the third statement, right after Step-OZOLabAttempt and Register-OZOLabTask, before Set-ItemProperty, reg add and Set-ExecutionPolicy. Guard was already there; no script change. Each test kills its mutant. 99/99 on 7 and 5.1.
+
 ## 2026-12-07 (build test: DC misnamed)
 
 - Agents: consultant, Pshelly
