@@ -4,13 +4,13 @@
 BeforeDiscovery {
     $RepoRoot = Split-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -Parent
     $AnswerFiles = @(
-        @{ Role = "Server"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Server\Autounattend.xml" },
-        @{ Role = "Client"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Client\Autounattend.xml" }
+        @{ Role = "Server"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\Autounattend.xml" },
+        @{ Role = "Client"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\Autounattend.xml" }
     )
     $BuildScripts = @(Get-ChildItem -Path (Join-Path -Path $RepoRoot -ChildPath "Builds") -Recurse -Filter "*.ps1" | ForEach-Object { @{ Name = $_.FullName.Substring($RepoRoot.Length + 1); Path = $_.FullName } })
     $OobeScripts = @(
-        @{ Role = "Server"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1" },
-        @{ Role = "Client"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\oobesystem-synchronous.ps1" }
+        @{ Role = "Server"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1" },
+        @{ Role = "Client"; Path = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\OZO AD Lab\oobesystem-synchronous.ps1" }
     )
 }
 
@@ -247,8 +247,8 @@ Describe "Machine Path wrappers in the <Role> oobeSystem script" -ForEach $OobeS
 
 Describe "Server build" {
     BeforeAll {
-        $Specialize = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\specialize-synchronous.ps1") -Raw
-        $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1"
+        $Specialize = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\specialize-synchronous.ps1") -Raw
+        $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1"
         $Oobe = Get-Content -LiteralPath $OobePath -Raw
         $OobeAst = Get-TestAst -Path $OobePath
     }
@@ -425,7 +425,7 @@ Describe "Server build" {
         $Oobe | Should -Match '"OZO AD Lab OOBE System Second Boot"'
     }
     It "names the computer dc in the specialize pass, and nowhere else" {
-        [Xml]$Xml = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\Autounattend.xml") -Raw
+        [Xml]$Xml = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\Autounattend.xml") -Raw
         $Namespace = New-Object -TypeName System.Xml.XmlNamespaceManager -ArgumentList $Xml.NameTable
         $Namespace.AddNamespace("u", "urn:schemas-microsoft-com:unattend")
         $Names = @($Xml.SelectNodes("//u:ComputerName", $Namespace))
@@ -467,13 +467,13 @@ Describe "Server build" {
 
 Describe "Client build" {
     BeforeAll {
-        [Xml]$ClientXml = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Client\Autounattend.xml") -Raw
+        [Xml]$ClientXml = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\Autounattend.xml") -Raw
         $ClientNamespace = New-Object -TypeName System.Xml.XmlNamespaceManager -ArgumentList $ClientXml.NameTable
         $ClientNamespace.AddNamespace("u", "urn:schemas-microsoft-com:unattend")
-        $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\oobesystem-synchronous.ps1"
+        $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\OZO AD Lab\oobesystem-synchronous.ps1"
         $Oobe = Get-Content -LiteralPath $OobePath -Raw
         $OobeAst = Get-TestAst -Path $OobePath
-        $SpecializePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\specialize-synchronous.ps1"
+        $SpecializePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\OZO AD Lab\specialize-synchronous.ps1"
         $SpecializeAst = Get-TestAst -Path $SpecializePath
         # Get-TestTopLevelOffset function; returns the start offset of the first top-level statement (outside any function) that calls a command
         Function Get-TestTopLevelOffset {
@@ -650,7 +650,7 @@ Describe "Client build" {
 
 Describe "Client restart message" {
     BeforeAll {
-        $OobeAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\oobesystem-synchronous.ps1")
+        $OobeAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\OZO AD Lab\oobesystem-synchronous.ps1")
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Get-OZOLabRestartPlan" }, $true)
         If ($null -eq $Function) { Throw "The client script has no Get-OZOLabRestartPlan function." }
         . ([ScriptBlock]::Create($Function.Extent.Text))
@@ -672,8 +672,8 @@ Describe "Client restart message" {
 
 Describe "Both builds" {
     BeforeAll {
-        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1")
-        $ClientAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Client\OZO AD Lab\oobesystem-synchronous.ps1")
+        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1")
+        $ClientAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Client\OZO AD Lab\oobesystem-synchronous.ps1")
         Function Get-TestFunctionText {
             Param ($Ast, [String]$Name)
             $Function = $Ast.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name }, $true)
@@ -834,7 +834,7 @@ Describe "Both builds" {
 
 Describe "Server attempt counter" {
     BeforeAll {
-        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1")
+        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1")
         # Load the counter function from the server script, so its logic can run here with the task removal mocked
         $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Step-OZOLabAttempt" }, $true)
         If ($null -eq $Function) { Throw "The server script has no Step-OZOLabAttempt function." }
@@ -875,8 +875,8 @@ Describe "Server attempt counter" {
 
 Describe "Server time source" {
     BeforeAll {
-        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1")
-        $ServerText = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\oobesystem-synchronous.ps1") -Raw
+        $ServerAst = Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1")
+        $ServerText = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1") -Raw
         # Load the two functions from the server script, so their logic can run here with every system call mocked
         ForEach ($Name in @("Invoke-OZOLabW32tm", "Set-OZOLabTimeSource")) {
             $Function = $ServerAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq $Name }, $true)
@@ -995,7 +995,7 @@ Describe "Server time source" {
 }
 Describe "Directory configuration JSON" {
     BeforeAll {
-        $Json = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Server\OZO AD Lab\ozo-ad-lab-configuration.json") -Raw | ConvertFrom-Json
+        $Json = Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\ozo-ad-lab-configuration.json") -Raw | ConvertFrom-Json
     }
     It "has unique group names" {
         @($Json.ADGroups | Group-Object -Property Name | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name }) | Should -BeNullOrEmpty

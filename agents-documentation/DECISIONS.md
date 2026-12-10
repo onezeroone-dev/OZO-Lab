@@ -107,3 +107,7 @@ supersedes the old one, and note that in the old entry.
 - **Decision (the human):** `Builds/AlmaLinux` and `Builds/Debian` hold the lab kickstart and preseed, moved from ozo-kickstart-library and ozo-preseed-library with their tests (`Tests/Linux/`). OZO-Lab-Customize-ISOs will bake them into ISOs. Everything in the lab may be public **except the agents' public SSH key**. Debian's swap is 4 GB (`guided_size string 36 GB`); its security updates stay on Debian's default (HTTP).
 - **Why:** one repo for everything the lab installs from; the web server has no part in the lab any more.
 - **Detail:** OZO Lab's OVERVIEW.md, "Linux installers move into the lab".
+
+## D17: Windows build folders renamed (2026-12-09)
+
+- **Decision (the human):** `Builds/Windows Client` and `Builds/Windows Server` replace `Builds/Client` and `Builds/Server`, to sit clearly beside `AlmaLinux` and `Debian`. Older entries use the old names.

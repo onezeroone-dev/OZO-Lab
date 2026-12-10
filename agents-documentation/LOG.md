@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09 (Windows build folders renamed)
+
+- Agents: the consultant.
+- The human renamed `Builds/Client` and `Builds/Server` to `Builds/Windows Client` and `Builds/Windows Server`. 154/154 on 7 and 5.1 (run by the consultant).
+
 ## 2026-12-09 (Linux installers move here)
 
 - Agents: the consultant, Linny, Pshelly, Commela, PaulBlart, Contesta.

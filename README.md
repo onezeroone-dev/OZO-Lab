@@ -42,13 +42,13 @@ Steps 1 and 2 can be done once, by one person, who then hands the two custom ISO
 ## Release contents
 |Path|What it is|
 |----|----------|
-|`Builds/Server/Autounattend.xml`|The domain controller's Windows Setup answer file.|
-|`Builds/Server/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: sets the domain controller's address and installs its Windows roles.|
-|`Builds/Server/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at logon: creates the forest, then configures DNS, DHCP, organizational units, the file share and the time source.|
-|`Builds/Server/OZO AD Lab/ozo-ad-lab-configuration.json`|The lab's users, groups, organizational units, delegations and Group Policy settings, read by `ozo-ad-manage-directory-objects` and `ozo-ad-manage-delegations`.|
-|`Builds/Client/Autounattend.xml`|The client's Windows Setup answer file. It joins the client to `contoso.com`.|
-|`Builds/Client/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: installs the pinned NuGet package provider, sets the execution policy and enables the local Administrator account.|
-|`Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts, then once more after that startup if it joined.|
+|`Builds/Windows Server/Autounattend.xml`|The domain controller's Windows Setup answer file.|
+|`Builds/Windows Server/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: sets the domain controller's address and installs its Windows roles.|
+|`Builds/Windows Server/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at logon: creates the forest, then configures DNS, DHCP, organizational units, the file share and the time source.|
+|`Builds/Windows Server/OZO AD Lab/ozo-ad-lab-configuration.json`|The lab's users, groups, organizational units, delegations and Group Policy settings, read by `ozo-ad-manage-directory-objects` and `ozo-ad-manage-delegations`.|
+|`Builds/Windows Client/Autounattend.xml`|The client's Windows Setup answer file. It joins the client to `contoso.com`.|
+|`Builds/Windows Client/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: installs the pinned NuGet package provider, sets the execution policy and enables the local Administrator account.|
+|`Builds/Windows Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts, then once more after that startup if it joined.|
 |`Builds/AlmaLinux/ozo-linux-lab-almalinux-10-vm.cfg`|The kickstart (installer answer file) for the Linux lab's AlmaLinux 10 VM.|
 |`Builds/Debian/ozo-linux-lab-debian-13-vm.cfg`|The preseed (installer answer file) for the Linux lab's Debian 13 VM.|
 |`ISO`, `WIM`|Empty working folders that `ozo-ad-lab-customize-isos` uses while it builds the ISOs. `ozo-lab-implement-prerequisites` adds a `Mount` folder beside them.|

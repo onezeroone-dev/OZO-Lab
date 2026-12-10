@@ -23,7 +23,7 @@ Approved plans are kept in [plans/](plans/), named
 - [../README.md](../README.md): what the release is, how the builds work, installing the VMs; links the write-up at https://onezeroone.dev/ozo-lab-part-i-introduction/
 - [../CHANGELOG.md](../CHANGELOG.md): release history (next release v2.0.0).
 - [../SECURITY.md](../SECURITY.md): how to report a vulnerability, and the accepted risks.
-- `../Builds/Server/` and `../Builds/Client/`: answer files and the `OZO AD Lab` folder copied to `C:\ProgramData\OZO AD Lab` during setup.
+- `../Builds/Windows Server/` and `../Builds/Windows Client/`: answer files and the `OZO AD Lab` folder copied to `C:\ProgramData\OZO AD Lab` during setup.
 - `../Media/`: write-up images, including the architecture diagram (`ozo-lab-architecture.odg` source and `.jpg` export; `ozo-ad-lab-files.jpg` still awaits the human's replacement screenshot).
 - Sibling repos (all in `~/Git/Orchestrator/`): OZO-Lab-Implement-Prerequisites (downloads this release), OZO-AD-Lab-Customize-ISOs, OZO-Lab-Create-VMs.
 - Lab notes shared across projects: `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` (the lab as built 2026-09-28, credentials policy, cold-start pitfalls).

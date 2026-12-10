@@ -18,6 +18,7 @@
 |2026-Dec-08|2.0.0|Changed: a client that joined the domain restarts once more after the restart at the end of its build (about three minutes after it starts again), so the domain join and Group Policy settle before first use.|
 |2026-Dec-09|2.0.0|Added: installer files for the OZO Linux Lab, which moved here from the OZO Kickstart Library and the OZO Preseed Library: a kickstart for an AlmaLinux 10 VM in `Builds/AlmaLinux`, and a preseed for a Debian 13 VM in `Builds/Debian`. They're meant to be built into custom ISOs, and no OZO Lab tool builds those yet.|
 |2026-Dec-09|2.0.0|Added: tests for the Linux installer files, in `Tests/Linux`; run them with `Tests/Invoke-LinuxTests.ps1`, which needs the Windows Subsystem for Linux (WSL).|
+|2026-Dec-09|2.0.0|Changed: the Windows build folders are renamed, from `Builds/Client` to `Builds/Windows Client` and from `Builds/Server` to `Builds/Windows Server`.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|

@@ -2,6 +2,9 @@
 
 Last handoff: 2026-12-09
 
+**New 2026-12-09:** the Windows build folders are `Builds/Windows Client` and
+`Builds/Windows Server` (the human; 154/154 on 7 and 5.1).
+
 **New 2026-12-09 (D16):** the Linux lab's kickstart and preseed are in
 `Builds/AlmaLinux` and `Builds/Debian`, not usable until
 OZO-Lab-Customize-ISOs can build their ISOs. Tests: `pwsh
