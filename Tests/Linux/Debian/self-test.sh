@@ -24,17 +24,23 @@
 #   r01-r13    the pinned requirements: changes made consistently everywhere
 #              (r01-r05), renamed copies of the lab file (r06-r08) and the
 #              host name (r09-r13)
-#   w01-w43    the password expiry and other ways to set a password
-#   d01-d41    the target disk and the guard (d20-d21: a guard that also
+#   w01-w44    the password expiry and other ways to set a password
+#   d01-d62    the target disk and the guard (d20-d21: a guard that also
 #              checks a second disk; d22-d25: ways to reach the real /sys,
 #              refused; d26-d32: Hyper-V virtual machines only; d33-d35: the
 #              message when it refuses an install; d36-d39: a missing SSH
 #              public key, and a guard that stops or talks when it
-#              shouldn't; d40-d41: 'or try again' for a wrong disk only)
-#   key01-key11  the late_command block that adds the ISO's SSH public key
-#   l01-l07    a guided_size smaller than the logical volumes, one the checks
+#              shouldn't; d40-d41: 'or try again' for a wrong disk only;
+#              d42-d45, d51-d52: a wait that never ends or spins;
+#              d46-d50, d53-d54: the answers a refusal takes back;
+#              d55-d56: no preseed/early_command; d57-d60: the reason shown;
+#              d61-d62: the SMBIOS strings matched exactly)
+#   key01-key16  the late_command block that adds the ISO's SSH public key and
+#              logs its fingerprint
+#   l01-l17    a guided_size smaller than the logical volumes, one the checks
 #              can't read, or one that fills the volume group, so the last
-#              volume outgrows its maximum
+#              volume outgrows its maximum; and a recipe or guided_size too
+#              large for the header's minimum disk (l08-l17)
 #   ssh01-ssh19  SSH by key only
 #   u01-u22    automatic updates
 #   fw01-fw04  firewall commands
@@ -43,7 +49,7 @@
 #              late_command or with an architecture): headers, contrib, the
 #              ARC cap as the last value read and at least 64 MiB, not set on
 #              the kernel line, and modprobe.d changed only by the echo writes
-#   p01-p20    copies that must still pass
+#   p01-p21    copies that must still pass
 #   f01-f03    discovery: an upper-case extension, a symbolic link, a subfolder
 #
 # Requirements: the same as run-tests.sh. Run from the repo root, inside the
@@ -570,7 +576,7 @@ new_case d05-guard-threshold "$LAB"
 sub "-ge 75497472" "-ge 7549747"
 expect 1 "disk: the guard in partman/early_command doesn't stop for a /dev/sda one sector under 36 GiB"
 new_case d06-guard-no-wait "$LAB"
-sub "        while sleep 3600; do :; done; \\\n" ""
+sub "        while :; do sleep 3600 || tail -f /dev/null; done; \\\n" "        exit 1; \\\n"
 expect 1 "disk: the guard in partman/early_command doesn't stop for a missing /dev/sda (exit 1, waited: False)"
 new_case d07-guard-missing-disk-passes "$LAB"
 sub "|| size=0" "|| size=99999999999"
@@ -589,10 +595,10 @@ sub "d-i partman-auto/method string lvm\n" ""
 sub "partman-auto/disk string /dev/sda" "partman-auto/disk string /dev/sda /dev/sdb"
 expect 1 "disk: partman-auto/method is not set, so the checks can't confirm which disk is partitioned"
 new_case d12-guard-busy-wait "$LAB"
-sub "while sleep 3600; do :; done;" "while :; do :; done;"
+sub "while :; do sleep 3600 || tail -f /dev/null; done;" "while :; do :; done;"
 expect 1 "disk: the guard in partman/early_command didn't finish within 10 s for a missing /dev/sda"
 new_case d13-guard-unknown-command "$LAB"
-sub "        exit 1; \\\n    fi" "        exit 1; \\\n    fi; \\\n    id -u"
+sub "    fi\n\n### Packages" "    fi; \\\n    id -u\n\n### Packages"
 expect 1 "disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for a 36 GiB /dev/sda"
 new_case d14-header-os-disk-malformed "$LAB"
 sub "# OS disk     : /dev/sda, at least 36 GiB" "# OS disk     : /dev/sda"
@@ -667,10 +673,10 @@ sub "'ozo.rootkey=1' /proc/cmdline" "'ozo.rootkey=2' /proc/cmdline"
 expect 1 "disk: the guard in partman/early_command doesn't stop for ozo.rootkey=1 and no key file (exit 0" "doesn't stop for ozo.rootkey=1 and an empty key file (exit 0"
 new_case d37-guard-refuses-good-key "$LAB"
 sub "! test -s /ozo-root-keys.cfg" "test -s /ozo-root-keys.cfg"
-expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=1 and a key (exit 1"
+expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=1 and a key (exit -9"
 new_case d38-guard-flag-prefix "$LAB"
 sub "grep -qwF 'ozo.rootkey=1'" "grep -qF 'ozo.rootkey=1'"
-expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=10 and no key file (exit 1"
+expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=10 and no key file (exit -9"
 new_case d39-guard-always-talks "$LAB"
 sub '    if test -n "$reason"; then' '    echo hello > /dev/tty9; if test -n "$reason"; then'
 expect 1 "disk: the guard in partman/early_command shows a message for a 36 GiB /dev/sda, which it lets through"
@@ -680,6 +686,25 @@ expect 1 "disk: the guard in partman/early_command must say 'or try again' for a
 new_case d41-guard-hyper-v-try-again "$LAB"
 sub 'action="Turn this computer off.";' 'action="Turn this computer off, or try again.";'
 expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
+# The reason line, per kind of refusal (Contesta's B05), and the SMBIOS strings matched exactly (B04)
+new_case d57-guard-no-reason "$LAB"
+sub '            echo "  $reason"; \\n' ""
+expect 1 "disk: the guard in partman/early_command must show the reason 'The first disk (sda) is missing or smaller than 36 GiB.' for a missing /dev/sda, but shows no known reason"
+new_case d58-guard-computer-reason "$LAB"
+sub "This computer isn't a Hyper-V virtual machine." "The first disk (sda) is missing or smaller than 36 GiB."
+expect 1 "virtual machine.\" for a QEMU computer, but shows 'The first disk (sda) is missing or smaller than 36 GiB.'"
+new_case d59-guard-disk-reason "$LAB"
+sub 'reason="The first disk (sda) is missing or smaller than 36 GiB."' 'reason="The first disk (sda) is missing or smaller than 30 GiB."'
+expect 1 "smaller than 36 GiB.' for a 10 GiB /dev/sda, but shows no known reason"
+new_case d60-guard-missing-key-reason "$LAB"
+sub "This ISO should hold an SSH public key, but it's missing." "The first disk (sda) is missing or smaller than 36 GiB."
+expect 1 "for ozo.rootkey=1 and no key file, but shows 'The first disk (sda) is missing or smaller than 36 GiB.'"
+new_case d61-guard-vendor-prefix "$LAB"
+sub 'test "$vendor" = "Microsoft Corporation" &&' 'echo "$vendor" | grep -q "^Microsoft Corporation" &&'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a vendor name that only starts with 'Microsoft Corporation' (exit 0"
+new_case d62-guard-product-suffix "$LAB"
+sub 'test "$product" = "Virtual Machine"; then' 'echo "$product" | grep -q "Virtual Machine$"; then'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a product name that only ends with 'Virtual Machine' (exit 0"
 # The late_command block that adds the ISO's SSH public key for root
 new_case key01-no-key-block "$LAB"
 sub "    if test -s /ozo-root-keys.cfg; then" "    if test -s /ozo-other.cfg; then"
@@ -703,7 +728,7 @@ new_case key07-damaged-key-added "$LAB"
 sub "        chroot /target ssh-keygen -lf - < /ozo-root-keys.cfg > /target/root/ozo-root-key.log; \\\n" "        cat /ozo-root-keys.cfg > /target/root/ozo-root-key.log; \\\n"
 expect 1 "key: with a damaged key, the key block in preseed/late_command exits 0"
 new_case key08-one-good-key-enough "$LAB"
-sub '        test "$(wc -l < /target/root/ozo-root-key.log)" -eq "$(wc -l < /ozo-root-keys.cfg)"; \\n' ""
+sub '        test "$good" -eq "$(grep -c '"''"' /ozo-root-keys.cfg)"; \\n' ""
 expect 1 "key: with a good key and a damaged one, the key block in preseed/late_command exits 0"
 new_case key09-key-required "$LAB"
 sub "        echo 'ozo-root-key: none;" "        false; echo 'ozo-root-key: none;"
@@ -715,6 +740,73 @@ new_case key11-key-before-expiry "$LAB"
 sub "    in-target chage -d 0 root; \\\n" ""
 sub "ozo-root-key.log; \\\n    fi" "ozo-root-key.log; \\\n    fi; \\\n    in-target chage -d 0 root"
 expect 1 "key: the key block in preseed/late_command must come after 'in-target chage -d 0 root'"
+new_case key12-wc-misses-newline "$LAB"
+sub "good=\$(grep -c '' /target/root/ozo-root-key.log) || good=0" 'good=$(wc -l < /target/root/ozo-root-key.log)'
+sub "\$(grep -c '' /ozo-root-keys.cfg)" '$(wc -l < /ozo-root-keys.cfg)'
+expect 1 "key: with a good key and a damaged one with no newline, the key block in preseed/late_command exits 0" "key: with a good key with no newline, the key block in preseed/late_command exits 1"
+# The installer has no ssh-keygen of its own (Contesta's B15, B15b); and the log (B14)
+new_case key13-ssh-keygen-in-installer "$LAB"
+sub "chroot /target ssh-keygen" "ssh-keygen"
+expect 1 "key: with two keys, the key block in preseed/late_command exits 127"
+new_case key14-ssh-keygen-other-chroot "$LAB"
+sub "chroot /target ssh-keygen" "chroot /mnt ssh-keygen"
+expect 1 "key: with two keys, the key block in preseed/late_command exits 125"
+new_case key15-log-not-kept "$LAB"
+sub "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n" "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n        : > /target/root/ozo-root-key.log; \\\n"
+expect 1 "key: with two keys, /target/root/ozo-root-key.log holds '', expected each key's fingerprint"
+new_case key16-log-elsewhere "$LAB"
+sub "this ISO has no SSH public key' > /target/root/ozo-root-key.log" "this ISO has no SSH public key' > /target/root/ozo.log"
+expect 1 "key: with no key, /target/root/ozo-root-key.log holds None, expected each key's fingerprint, or 'none' for no key"
+new_case d42-guard-wait-ends-with-sleep "$LAB"
+sub "while :; do sleep 3600 || tail -f /dev/null; done; \\\n" "while sleep 3600; do :; done; \\\n        exit 1; \\\n"
+expect 1 "disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit 1)"
+new_case d43-guard-spins "$LAB"
+sub " || tail -f /dev/null; done" "; done"
+expect 1 "doesn't keep waiting, quietly, when sleep and debconf-set fail (exit -9)"
+new_case d44-guard-wait-ends-with-tail "$LAB"
+sub "while :; do sleep 3600 || tail -f /dev/null; done" "sleep 3600 || tail -f /dev/null"
+expect 1 "doesn't keep waiting, quietly, when sleep and debconf-set fail (exit"
+new_case d45-guard-failed-undo-ends-wait "$LAB"
+sub "debconf-set partman-auto/method '' || :; " "debconf-set partman-auto/method '' || exit 1; "
+expect 1 "doesn't keep waiting, quietly, when sleep and debconf-set fail (exit 1)"
+new_case d46-guard-method-kept "$LAB"
+sub "debconf-set partman-auto/method '' || :; " ":; "
+expect 1 "disk: the guard in partman/early_command doesn't take back partman-auto/method with debconf-set before it waits for a QEMU computer"
+new_case d47-guard-confirm-kept "$LAB"
+sub "for question in partman/confirm partman/confirm_nooverwrite" "for question in partman/confirm"
+expect 1 "doesn't take back partman/confirm_nooverwrite with debconf-set before it waits for a missing /dev/sda"
+new_case d48-guard-answers-still-true "$LAB"
+sub 'debconf-set "$question" false' 'debconf-set "$question" true'
+expect 1 "doesn't take back partman/confirm, partman/confirm_nooverwrite, partman-lvm/confirm, partman-lvm/confirm_nooverwrite, partman-lvm/device_remove_lvm, partman-md/device_remove_md with"
+new_case d49-guard-undo-after-wait "$LAB"
+sub "        debconf-set partman-auto/method '' || :; \\\n" ""
+sub "while :; do sleep 3600 || tail -f /dev/null; done; \\\n" "while :; do sleep 3600 || tail -f /dev/null; done; \\\n        debconf-set partman-auto/method '' || :; \\\n"
+expect 1 "doesn't take back partman-auto/method with debconf-set before it waits"
+new_case d50-guard-always-undoes "$LAB"
+sub '    if test -n "$reason"; then' '    debconf-set partman/confirm false; if test -n "$reason"; then'
+expect 1 "disk: the guard in partman/early_command changes partman/confirm for a 36 GiB /dev/sda, which it lets through"
+new_case d51-guard-wait-ends-after-good-sleep "$LAB"
+sub "while :; do sleep 3600 || tail -f /dev/null; done" "until sleep 3600; do tail -f /dev/null; done"
+expect 1 "disk: the guard in partman/early_command doesn't stop for a missing /dev/sda (exit 0, waited: False)"
+new_case d52-guard-wait-ends-after-9-rounds "$LAB"
+sub "        while :; do sleep 3600 ||" '        round=0; \\n        while test "$round" -lt 9; do round=$((round + 1)); sleep 3600 ||'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a missing /dev/sda (exit 0, waited: False)"
+new_case d53-unknown-partman-answer "$LAB"
+sub "d-i partman/confirm boolean true\n" "d-i partman/confirm boolean true\nd-i partman-auto/init_automatically_partition select regular\n"
+expect 1 "disk: partman-auto/init_automatically_partition may let partitioning run unasked"
+new_case d54-unknown-partman-module "$LAB"
+sub "d-i partman/confirm boolean true\n" "d-i partman/confirm boolean true\npartman-crypto partman-crypto/confirm boolean true\n"
+expect 1 "disk: partman-crypto/confirm may let partitioning run unasked"
+new_case d55-early-command-replaces-guard "$LAB"
+sub "d-i partman/early_command string \\" "d-i preseed/early_command string debconf-set partman/early_command true\nd-i partman/early_command string \\"
+expect 1 "disk: a lab file must have no preseed/early_command"
+new_case d56-early-command-selections "$LAB"
+sub "d-i partman/early_command string \\" "d-i preseed/early_command string echo 'd-i partman/early_command string true' | debconf-set-selections\nd-i partman/early_command string \\"
+expect 1 "disk: a lab file must have no preseed/early_command"
+new_case w44-root-expired-late "$LAB"
+sub "    in-target chage -d 0 root; \\\n" ""
+sub "    in-target dkms status; \\\n" "    in-target dkms status; \\\n    in-target chage -d 0 root; \\\n"
+expect 1 "policy: 'in-target chage -d 0 root' must come straight after 'set -e' in preseed/late_command"
 }
 # guided_size: a number must be at least the logical volumes' total, and readable
 new_case l01-guided-size-too-small "$LAB"
@@ -759,6 +851,42 @@ sub "4000 4000 4000 linux-swap" "4000 4000 -1 linux-swap"
 expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
 new_case p20-guided-size-percent "$LAB"
 sub "guided_size string 36 GB" "guided_size string 99%"
+expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
+# The layout must fit the header's minimum disk: 36 GiB is 38,655 MB, which leaves the volume group about 37,014 MB (p15 is just under)
+new_case l08-guided-size-too-large "$LAB"
+sub "guided_size string 36 GB" "guided_size string 900 GB"
+expect 1 "lvm: partman-auto-lvm/guided_size is 900 GB but the volume group may have only 37014 MB on the header's 36 GiB disk"
+new_case l09-guided-size-just-too-large "$LAB"
+sub "guided_size string 36 GB" "guided_size string 37.1 GB"
+expect 1 "lvm: partman-auto-lvm/guided_size is 37.1 GB but the volume group may have only 37014 MB on the header's 36 GiB disk"
+new_case l10-volumes-too-large "$LAB"
+sub "10000 10000 10000 ext4" "13000 13000 13000 ext4"
+expect 1 "disk: the recipe's minimum sizes total 39624 MB but the header's 36 GiB disk has room for 38638 MB"
+new_case l11-boot-too-large "$LAB"
+sub "1024 1024 1024 ext4" "3500 3500 3500 ext4"
+expect 1 "disk: the recipe's minimum sizes total 39100 MB but the header's 36 GiB disk has room for 38638 MB"
+new_case l12-layout-too-large-without-lvm "$LAB"
+sub "partman-auto/method string lvm" "partman-auto/method string regular"
+sub "10000 10000 10000 ext4" "13000 13000 13000 ext4"
+expect 1 "disk: the recipe's minimum sizes total 39624 MB but the header's 36 GiB disk has room for 38638 MB"
+new_case l13-boot-grows "$LAB"
+sub "1024 1024 1024 ext4" "1024 2000 -1 ext4"
+expect 1 "lvm: partman-auto-lvm/guided_size is 36 GB but the volume group may have only 35000 MB on the header's 36 GiB disk"
+new_case l14-guided-size-small-percent "$LAB"
+sub "guided_size string 36 GB" "guided_size string 90%"
+expect 1 "lvm: partman-auto-lvm/guided_size is 90%, which is 33313 MB on the header's 36 GiB disk, but the recipe's logical volumes need 35000 MB"
+new_case l15-swap-sized-by-ram "$LAB"
+sub "4000 4000 4000 linux-swap" "100% 100% 100% linux-swap"
+expect 1 "has a size the checks can't read; use a number of MB"
+new_case l16-header-minimum-too-small "$LAB"
+sub_all "36 GiB" "34 GiB"
+sub_all "75497472" "71303168"
+expect 1 "disk: the recipe's minimum sizes total 36624 MB but the header's 34 GiB disk has room for 36491 MB"
+new_case l17-boot-grows-to-a-maximum "$LAB"
+sub "1024 1024 1024 ext4" "1024 2000 5000 ext4"
+expect 1 "lvm: partman-auto-lvm/guided_size is 36 GB but the volume group may have only 35000 MB on the header's 36 GiB disk"
+new_case p21-priority-and-maximum-too-large "$LAB"
+sub "10000 10000 10000 ext4" "10000 90000 90000 ext4"
 expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
 
 # SSH

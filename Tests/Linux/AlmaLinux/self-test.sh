@@ -12,9 +12,9 @@
 #
 # Cases, by family:
 #   baseline  a green run of the real kickstarts
-#   x01-x07   a missing tool (exit 2), an empty folder, and a lint or
+#   x01-x08   a missing tool (exit 2), an empty folder, and a lint or
 #             extract step that fails, and a self-test that
-#             ends early, fails or passes
+#             ends early, fails or passes, and no files left behind
 #   m01-m22   one broken copy per main check: the header and release,
 #             ksvalidator, ShellCheck, the password expiry, HTTPS, the
 #             AppStream repo, firewall commands and duplicate lines
@@ -22,15 +22,22 @@
 #   c01       CRLF line endings
 #   u01       an inst.ks= that differs from the header URL
 #   h01-h10   holes found in Contesta's first audit
-#   t01-t35   holes found in later audits (password expiry and shell)
+#   t01-t39   holes found in later audits (password expiry and shell), and
+#             the lab VM's expiry and SSH drop-in, first in %post (t36-t39)
 #   n01-n16   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g33   the lab VM's guard: the disk (g01-g13), Hyper-V virtual machines
+#   g01-g50   the lab VM's guard: the disk (g01-g13), Hyper-V virtual machines
 #             only (g14-g20), the message and the wait when it refuses an
-#             install (g21-g25), and the ISO's SSH public key (g26-g31),
-#             and 'or try again' for a wrong disk only (g32-g33)
-#   key01-key10  the %post section that adds the ISO's SSH public key for root
+#             install (g21-g25), the ISO's SSH public key (g26-g31),
+#             'or try again' for a wrong disk only (g32-g33), a wait that never
+#             ends or spins (g34-g36, g38-g40, g50), a key with no newline (g37),
+#             no other script before the disks are partitioned (g41-g42),
+#             the reason shown (g43-g47), and the SMBIOS strings matched
+#             exactly (g48-g49)
+#   key01-key15  the %post section that adds the ISO's SSH public key for
+#             root and logs its fingerprint
+#   e01-e06   a %post that stops at the first failed command
 #   s01-s14   the lab VM's SSH drop-in, and keys only in any other file
 #   a01-a20   automatic updates (a14 is a guest; the rest are the lab VM)
 #   l01-l35   the lab VM's tooling: the clock in UTC, MariaDB on localhost
@@ -223,6 +230,25 @@ stubbed x05-self-test-ends-early "exit 0" 1 "FAIL self-test.sh: it exited 0 with
 stubbed x06-self-test-fails "echo 'SELF-TEST: all 5 case(s) passed.'; exit 1" 1 "FAIL self-test.sh: the suite doesn't catch everything it should"
 stubbed x07-self-test-passes "echo 'SELF-TEST: all 5 case(s) passed.'; exit 0" 0 "SUMMARY: all checks passed for 1"
 
+# The suite leaves nothing in the temporary folder: each ksvalidator run writes a copy of the kickstart there and keeps it.
+# (A guest, because the lab file's guard runs as nobody, who can't enter this folder)
+new_case x08-no-files-left "$G10"
+mkdir "$CASE_DIR/tmp"
+TMPDIR="$CASE_DIR/tmp" sh "$RUN_TESTS" "$CASE_DIR" > "$WORK_DIR/x08.log" 2>&1
+got=$?
+left=$(ls -A "$CASE_DIR/tmp")
+# Determine if the suite passed and left nothing
+if [ "$got" -eq 0 ] && [ -z "$left" ]; then
+    # Suite left nothing; count the case as passed
+    PASSED=$((PASSED + 1))
+    echo "  ok: x08-no-files-left"
+else
+    # Suite failed or left files; show them and count the case as failed
+    FAILED=$((FAILED + 1))
+    echo "  FAIL: x08-no-files-left: exit $got, expected 0; left in the temporary folder: $left"
+    sed 's/^/    | /' "$WORK_DIR/x08.log"
+fi
+
 # A missing tool: each required tool in turn is left off PATH
 SH=$(command -v sh)
 # Iterate over the required tools; leave each one out in turn
@@ -345,16 +371,18 @@ expect 1 "$POLICY_USER"
 
 # Policy: a failed expiry could go unnoticed
 new_case h03-chage-masked-no-set-e "$G10"
+sub "set -euo pipefail\n" ""
 sub "chage -d 0 user\n" "chage -d 0 user\nsystemctl daemon-reload\n"
 expect 1 "policy: 'chage -d 0 user' isn't the last command and 'set -e' isn't in effect before it"
 new_case h04-no-erroronfail "$G10"
 sub " --erroronfail" ""
 expect 1 "policy: the %post with 'chage -d 0 user' has no --erroronfail"
 new_case h09-exit-after-chage "$G10"
+sub "set -euo pipefail\n" ""
 sub "chage -d 0 user" "chage -d 0 user\nexit 0"
 expect 1 "policy: 'chage -d 0 user' isn't the last command and 'set -e' isn't in effect before it"
 new_case p01-lab-set-e-then-command "$LAB"
-sub "chage -d 0 root\n" "chage -d 0 root\nsystemctl daemon-reload\n"
+sub "dracut -f --regenerate-all\n" "dracut -f --regenerate-all\nsystemctl daemon-reload\n"
 expect 0 "SUMMARY: all checks passed for 1 kickstart(s)."
 new_case p05-lab-no-set-e-then-command "$LAB"
 sub "sees it\nset -euo pipefail\n" "sees it\n"
@@ -470,7 +498,7 @@ new_case t14-shell-after "$LAB"
 sub "chage -d 0 root\n" "chage -d 0 root\nbash -c true\n"
 expect 1 "policy: 'bash -c true' after 'chage -d 0 root' runs code the checks can't read"
 new_case t15-python-post-after "$LAB"
-sub "chage -d 0 root\n\n%end" "chage -d 0 root\n\n%end\n%post --interpreter=/usr/bin/python3\nprint(1)\n%end"
+sub "dracut -f --regenerate-all\n\n%end" "dracut -f --regenerate-all\n\n%end\n%post --interpreter=/usr/bin/python3\nprint(1)\n%end"
 expect 1 "runs after 'chage -d 0 root' and can't be checked"
 new_case t16-unbalanced-block "$LAB"
 sub "chage -d 0 root\n" "if true; then\nchage -d 0 root\n"
@@ -485,16 +513,16 @@ new_case t19-passwd-delete-before "$G10"
 sub "chage -d 0 user" "passwd -d bob\nchage -d 0 user"
 expect 1 "policy: a script sets a password with 'passwd -d'"
 new_case p06-set-x-e-then-command "$G10"
-sub "# Enable CRB" "set -x -e\n# Enable CRB"
+sub "set -euo pipefail\n" "set -x -e\n"
 sub "chage -d 0 user\n" "chage -d 0 user\nsystemctl daemon-reload\n"
 expect 0 "SUMMARY: all checks passed for 1 kickstart(s)."
-new_case p07-arithmetic-shift "$LAB"
+new_case p07-arithmetic-shift "$G10"
 # The $ is shell text in the kickstart, not an expansion here
 # shellcheck disable=SC2016
-sub "chage -d 0 root\n" 'echo "$((1<<2))"\nchage -d 0 root\n'
+sub "chage -d 0 user\n" 'echo "$((1<<2))"\nchage -d 0 user\n'
 expect 0 "SUMMARY: all checks passed for 1 kickstart(s)."
-new_case p08-useradd-then-mkdir-p "$LAB"
-sub "chage -d 0 root\n" "useradd -r svc && mkdir -p /srv/svc\nchage -d 0 root\n"
+new_case p08-useradd-then-mkdir-p "$G10"
+sub "chage -d 0 user\n" "useradd -r svc && mkdir -p /srv/svc\nchage -d 0 user\n"
 expect 0 "SUMMARY: all checks passed for 1 kickstart(s)."
 new_case p10-comment-after-chage "$LAB"
 sub "chage -d 0 root\n" "chage -d 0 root # then passwd -d root\n"
@@ -527,7 +555,7 @@ new_case t28-passwd-unlock-before "$G10"
 sub "chage -d 0 user" "passwd -u bob\nchage -d 0 user"
 expect 1 "policy: a script sets a password with 'passwd -u'"
 new_case t29-later-post-passwd "$LAB"
-sub "chage -d 0 root\n\n%end" "chage -d 0 root\n\n%end\n%post\npasswd -l root\n%end"
+sub "dracut -f --regenerate-all\n\n%end" "dracut -f --regenerate-all\n\n%end\n%post\npasswd -l root\n%end"
 expect 1 "policy: 'passwd -l root' after 'chage -d 0 root' could change or undo the expiry"
 new_case t30-eval-before "$LAB"
 sub "chage -d 0 root\n" "eval 'set +e'\nchage -d 0 root\nsystemctl daemon-reload\n"
@@ -628,7 +656,7 @@ sub "|| size=0" "|| size=999999999999"
 expect 1 "lab: the disk guard doesn't stop for a missing sda (exit 0)"
 new_case g04-lab-guard-stops-good-disk "$LAB"
 sub "-ge 146800640" "-ge 156800640"
-expect 1 "lab: the disk guard stops for a 70 GiB sda (exit 1)"
+expect 1 "lab: the disk guard stops for a 70 GiB sda (exit -9)"
 new_case g05-lab-guard-no-erroronfail "$LAB"
 sub "%pre --erroronfail" "%pre"
 expect 1 "lab: the disk guard %pre (line"
@@ -655,11 +683,7 @@ id -u
 %end"
 expect 1 "lab: the disk guard uses a command the test doesn't provide (exit 127) for a 70 GiB sda"
 new_case g10-lab-guard-waits "$LAB"
-sub "    exit 1
-fi
-%end" "    while :; do :; done
-fi
-%end"
+sub "while :; do sleep 3600 || tail -f /dev/null; done" "while :; do :; done"
 expect 1 "lab: the disk guard didn't finish within 10 s for a missing sda"
 new_case g11-lab-minimum-below-layout "$LAB"
 sub "/dev/sda, at least 70 GiB" "/dev/sda, at least 60 GiB"
@@ -708,10 +732,10 @@ new_case g23-lab-guard-message-on-stderr "$LAB"
 sub "    } > /dev/tty9" "    } >&2"
 expect 1 "lab: the disk guard doesn't show 'Turn this computer off' on console 9 for a missing sda"
 new_case g24-lab-guard-no-wait "$LAB"
-sub "    while sleep 3600; do :; done\n" ""
+sub "    while :; do sleep 3600 || tail -f /dev/null; done\n" "    exit 1\n"
 expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
 new_case g25-lab-guard-carries-on "$LAB"
-sub "    exit 1\nfi\n%end" "    exit 0\nfi\n%end"
+sub "    while :; do sleep 3600 || tail -f /dev/null; done\n    exit 1\n" ""
 expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)"
 new_case g26-lab-guard-key-not-required "$LAB"
 sub "'ozo.rootkey=1' /proc/cmdline" "'ozo.rootkey=2' /proc/cmdline"
@@ -720,14 +744,14 @@ new_case g27-lab-guard-damaged-key-passes "$LAB"
 sub 'elif test -s "$keys" &&' 'elif false &&'
 expect 1 "lab: the disk guard doesn't stop for ozo.rootkey=1 and a damaged key (exit 0)" "doesn't stop for a damaged key without ozo.rootkey=1 (exit 0)"
 new_case g28-lab-guard-one-good-key-enough "$LAB"
-sub '! test "$(ssh-keygen -lf "$keys" 2>/dev/null | wc -l)" -eq "$(wc -l < "$keys")"; then' '! ssh-keygen -lf "$keys" >/dev/null 2>&1; then'
+sub ' && test "$good" -eq "$(grep -c '"''"' "$keys")"' ''
 expect 1 "lab: the disk guard doesn't stop for ozo.rootkey=1, a good key and a damaged one (exit 0)"
 new_case g29-lab-guard-refuses-good-keys "$LAB"
-sub ' | wc -l)" -eq "$(wc' ' | wc -l)" -gt "$(wc'
-expect 1 "lab: the disk guard stops for ozo.rootkey=1 and two good keys (exit 1)"
+sub '"$good" -eq ' '"$good" -gt '
+expect 1 "lab: the disk guard stops for ozo.rootkey=1 and two good keys (exit -9)"
 new_case g30-lab-guard-flag-prefix "$LAB"
 sub "grep -qwF 'ozo.rootkey=1'" "grep -qF 'ozo.rootkey=1'"
-expect 1 "lab: the disk guard stops for ozo.rootkey=10 and no key file (exit 1)"
+expect 1 "lab: the disk guard stops for ozo.rootkey=10 and no key file (exit -9)"
 new_case g31-lab-guard-always-talks "$LAB"
 sub "# Determine if a check failed" "echo hello > /dev/tty9"
 expect 1 "lab: the disk guard shows a message for a 70 GiB sda, which it lets through"
@@ -737,6 +761,59 @@ expect 1 "lab: the disk guard must say 'or try again' for a wrong disk and nothi
 new_case g33-lab-guard-hyper-v-try-again "$LAB"
 sub 'action="Turn this computer off."' 'action="Turn this computer off, or try again."'
 expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
+new_case g34-lab-guard-wait-ends-with-sleep "$LAB"
+sub "    while :; do sleep 3600 || tail -f /dev/null; done\n" "    while sleep 3600; do :; done\n"
+expect 1 "lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit 1)"
+new_case g35-lab-guard-spins "$LAB"
+sub " || tail -f /dev/null; done" "; done"
+expect 1 "lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit -9)"
+new_case g36-lab-guard-wait-ends-with-tail "$LAB"
+sub "    while :; do sleep 3600 || tail -f /dev/null; done\n" "    sleep 3600 || tail -f /dev/null\n"
+expect 1 "lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit"
+new_case g37-lab-guard-wc-misses-newline "$LAB"
+sub '2>/dev/null | grep -c '"''"')' '2>/dev/null | wc -l)'
+sub 'test "$good" -ge 1 && test "$good" -eq "$(grep -c '"''"' "$keys")"' 'test "$good" -eq "$(wc -l < "$keys")"'
+expect 1 "doesn't stop for ozo.rootkey=1 and a damaged key with no newline (exit 0)" "doesn't stop for a damaged key with no newline, without ozo.rootkey=1 (exit 0)" "doesn't stop for ozo.rootkey=1, a good key and a damaged one with no newline (exit 0)" "stops for ozo.rootkey=1 and a good key with no newline"
+new_case g38-lab-guard-wait-ends-after-good-sleep "$LAB"
+sub "while :; do sleep 3600 || tail -f /dev/null; done" "until sleep 3600; do tail -f /dev/null; done"
+expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+new_case g39-lab-guard-wait-ends-after-9-rounds "$LAB"
+sub "    while :; do sleep 3600 ||" '    round=0\n    while test "$round" -lt 9; do round=$((round + 1)); sleep 3600 ||'
+expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+new_case g40-lab-guard-no-exit "$LAB"
+sub "    exit 1\nfi\n%end" "fi\n%end"
+expect 1 "lab: the disk guard must end with 'exit 1' after its 'while :;' loop"
+new_case g41-lab-pre-before-guard "$LAB"
+sub "%pre --erroronfail" '%pre\nwipefs -a /dev/sda\n%end\n%pre --erroronfail'
+expect 1 "lab: 2 scripts run before the disks are partitioned (%pre (line"
+new_case g42-lab-pre-install "$LAB"
+sub "%post --interpreter" '%pre-install\nwipefs -a /dev/sdb\n%end\n%post --interpreter'
+expect 1 "lab: 2 scripts run before the disks are partitioned (%pre (line"
+# The reason line, per kind of refusal (Contesta's A08 and A09), and the SMBIOS strings matched exactly (A06, A07)
+new_case g43-lab-guard-no-reason "$LAB"
+sub '        echo "  $reason"\n' ""
+expect 1 "lab: the disk guard must show the reason 'The first disk (sda) is missing or smaller than 70 GiB.' for a missing sda, but shows no known reason"
+new_case g44-lab-guard-computer-reason "$LAB"
+sub "This computer isn't a Hyper-V virtual machine." "The first disk (sda) is missing or smaller than 70 GiB."
+expect 1 "virtual machine.\" for a QEMU computer, but shows 'The first disk (sda) is missing or smaller than 70 GiB.'"
+new_case g45-lab-guard-disk-reason "$LAB"
+sub 'reason="The first disk (sda) is missing or smaller than 70 GiB."' 'reason="The first disk (sda) is missing or smaller than 60 GiB."'
+expect 1 "smaller than 70 GiB.' for a 10 GiB sda, but shows no known reason"
+new_case g46-lab-guard-missing-key-reason "$LAB"
+sub "This ISO should hold an SSH public key, but it's missing." "This ISO's SSH public key is damaged."
+expect 1 "for ozo.rootkey=1 and no key file, but shows \"This ISO's SSH public key is damaged.\""
+new_case g47-lab-guard-damaged-key-reason "$LAB"
+sub "This ISO's SSH public key is damaged." "This ISO should hold an SSH public key, but it's missing."
+expect 1 "for a damaged key without ozo.rootkey=1, but shows \"This ISO should hold an SSH public key, but it's missing.\""
+new_case g48-lab-guard-vendor-prefix "$LAB"
+sub 'test "$vendor" = "Microsoft Corporation" &&' 'echo "$vendor" | grep -q "^Microsoft Corporation" &&'
+expect 1 "lab: the disk guard doesn't stop for a vendor name that only starts with 'Microsoft Corporation' (exit 0)"
+new_case g49-lab-guard-product-suffix "$LAB"
+sub 'test "$product" = "Virtual Machine"; then' 'echo "$product" | grep -q "Virtual Machine$"; then'
+expect 1 "lab: the disk guard doesn't stop for a product name that only ends with 'Virtual Machine' (exit 0)"
+new_case g50-lab-guard-no-exit-until-loop "$LAB"
+sub "    while :; do sleep 3600 || tail -f /dev/null; done\n    exit 1\n" "    until false; do sleep 3600 || tail -f /dev/null; done\n"
+expect 1 "lab: the disk guard must end with 'exit 1' after its 'while :;' loop"
 # The %post section that adds the ISO's SSH public key for root
 new_case key01-lab-no-key-section "$LAB"
 sub "keys=/ozo-root-keys.cfg\n# Determine if the ISO holds a key\n" "keys=/ozo-other.cfg\n"
@@ -768,7 +845,57 @@ expect 1 "key: with no key, %post (line"
 new_case key10-lab-key-in-the-file "$LAB"
 sub "# System timezone" "# ssh-ed25519 AAAA\n# System timezone"
 expect 1 "key: the file holds an SSH public key"
+new_case key11-lab-key-before-expiry "$LAB"
+sub "chage -d 0 root\n" ""
+sub "ozo-root-key: none; this ISO has no SSH public key\"\nfi\n%end\n" "ozo-root-key: none; this ISO has no SSH public key\"\nfi\n%end\n\n%post --interpreter=/usr/bin/bash --erroronfail\nchage -d 0 root\n%end\n"
+expect 1 "must come after the %post with 'chage -d 0 root'"
+new_case key12-lab-key-no-log "$LAB"
+sub " --log=/mnt/sysroot/root/ozo-root-key.log" ""
+expect 1 "logs to None, expected --log=/mnt/sysroot/root/ozo-root-key.log"
+new_case key13-lab-key-log-in-installer "$LAB"
+sub " --log=/mnt/sysroot/root/ozo-root-key.log" " --log=/root/ozo-root-key.log"
+expect 1 "logs to '/root/ozo-root-key.log', expected --log=/mnt/sysroot/root/ozo-root-key.log"
+new_case key14-lab-key-no-fingerprint "$LAB"
+sub 'added for root: $fingerprints"' 'added for root: $fingerprints" > /dev/null'
+expect 1 "key: with two keys, %post (line" "logs '', expected each key's fingerprint"
+new_case key15-lab-key-none-not-logged "$LAB"
+sub '    echo "ozo-root-key: none; this ISO has no SSH public key"' "    :"
+expect 1 "key: with no key, %post (line" "logs '', expected each key's fingerprint, or 'none' for no key"
 }
+new_case t36-lab-chage-late "$LAB"
+sub "chage -d 0 root\n" ""
+sub "dracut -f --regenerate-all\n" "dracut -f --regenerate-all\nchage -d 0 root\n"
+expect 1 "policy: 'chage -d 0 root' must come straight after 'set -e' in the first %post, before '"
+new_case t37-lab-drop-in-late "$LAB"
+sub "chage -d 0 root\n" "chage -d 0 root\ndnf repolist\n"
+expect 1 "ssh: the sshd drop-in must come before 'dnf repolist'"
+new_case t38-lab-fails-before-chage "$LAB"
+sub "chage -d 0 root\n" "false\nchage -d 0 root\n"
+expect 1 "policy: 'chage -d 0 root' must come straight after 'set -e' in the first %post, before 'false'"
+new_case t39-lab-post-before-chage "$LAB"
+sub "%post --interpreter" '%post --erroronfail\nfalse\n%end\n%post --interpreter'
+expect 1 "policy: 'chage -d 0 root' must come straight after 'set -e' in the first %post, before %post (line"
+# A %post that stops at its first failed command (ozo-kickstart-library's cases; e05 is a subshell here)
+ERREXIT="several commands but doesn't keep 'set -e' on from the start"
+new_case e01-no-set-e "$G10"
+sub "set -euo pipefail\n" ""
+expect 1 "$ERREXIT"
+new_case e02-set-e-too-late "$G10"
+sub "set -euo pipefail\n" ""
+sub "dnf repolist\n" "set -e\ndnf repolist\n"
+expect 1 "$ERREXIT"
+new_case e03-set-plus-e "$G10"
+sub "dnf repolist\n" "set +e\ndnf repolist\nset -e\n"
+expect 1 "$ERREXIT"
+new_case e04-second-post "$G10"
+sub "chage -d 0 user\n\n%end" "chage -d 0 user\n\n%end\n%post --erroronfail\ntouch /root/a\ntouch /root/b\n%end"
+expect 1 "$ERREXIT"
+new_case e05-set-e-in-subshell "$G10"
+sub "set -euo pipefail\n" "(set -euo pipefail)\n"
+expect 1 "$ERREXIT"
+new_case e06-lab-no-set-e "$LAB"
+sub "sees it\nset -euo pipefail\n" "sees it\n"
+expect 1 "$ERREXIT"
 new_case p18-lab-guard-sandboxed "$LAB"
 # The guard lets a missing disk through if it can write /etc (it runs as root) or find python3 (its PATH isn't minimal)
 sub "$GUARD" "if test -w /etc || command -v python3 >/dev/null; then exit 0; fi

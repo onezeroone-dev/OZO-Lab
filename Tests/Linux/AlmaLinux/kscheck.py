@@ -84,20 +84,25 @@ AGEING = ("passwd", "chage", "chpasswd", "chgpasswd", "usermod", "useradd", "new
 GUARD_TOOLS = ("awk", "cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
 GUARD_TIMEOUT = 10
 
+# Good sleeps the guard must get through before the checks believe it waits for good
+WAIT_ROUNDS = 20
+
 # The SMBIOS strings (system vendor and product name) of a Hyper-V virtual machine
 HYPERV = ("Microsoft Corporation", "Virtual Machine")
 
 # The file in the installer that holds the ISO's optional SSH public keys; and, for the tests, keys
-# that the ssh-keygen stub takes for good ones and for a damaged one (none is a real key)
+# that the ssh-keygen stub takes for good ones and for damaged ones, JUNK with no newline (none is a real key)
 KEY_FILE = "/ozo-root-keys.cfg"
+KEY_LOG = "/mnt/sysroot/root/ozo-root-key.log"
 GOOD_KEY = "ssh-ed25519 GOODKEY1 ozo-lab-operator\n"
 OTHER_KEY = "ssh-ed25519 GOODKEY2 ozo-lab-operator\n"
 BAD_KEY = "ssh-ed25519 DAMAGED ozo-lab-operator\n"
+JUNK = "junk"
 
 # The stub: like ssh-keygen -lf, it prints a line for each good key, skips the bad ones, and fails only if none is good
 KEYGEN_STUB = """#!/bin/sh
 found=0
-while read -r _type key _comment; do
+while read -r type key _comment || test -n "$type"; do
     case $key in
         GOODKEY*) echo "256 SHA256:$key"; found=1;;
     esac
@@ -110,6 +115,9 @@ PUBLIC_KEY = re.compile(r"(ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9-]+|sk-[a-z0-9@.-]+)\
 
 # Commands whose effect the checks can't follow; they fail anywhere (as in the preseed library)
 UNANALYSABLE = ("eval", ".", "source", "alias", "trap")
+
+# Commands that could fail in the lab VM's %post; its SSH drop-in comes before any of them (see check_lab_order)
+FALLIBLE = ("dnf", "rpm", "curl", "wget", "git", "sed", "systemctl", "dracut", "sha256sum")
 
 # Commands that run code the checks can't read
 RUNNERS = ("sh", "bash", "dash", "ksh", "zsh", "eval", "source", ".", "su", "runuser",
@@ -1081,6 +1089,26 @@ def check_ssh(handler, scripts, passwords, failures):
                             % (keyword, value, " or ".join(allowed)))
 
 
+def check_errexit(posts, failures):
+    """Every shell %post with more than one command stops at the first that fails.
+
+    Without a top-level "set -e" before its other commands, --erroronfail
+    sees only the last command's result.
+    """
+    # Iterate over the %post sections; check the shell ones that can be read
+    for script, commands, _error in posts:
+        changes = [errexit_change(effective(c.words)) for c in commands or []]
+        others = [n for n, change in enumerate(changes) if change is None]
+        # Determine if the section has one command or none, so its result is the section's
+        if len(others) < 2:
+            continue
+        # Determine if errexit isn't on before the first other command, or is turned off at any depth
+        on = [n for n, change in enumerate(changes) if change and commands[n].depth == 0]
+        if not on or on[0] > others[0] or False in changes:
+            failures.append("errexit: %s has several commands but doesn't keep 'set -e' on from the "
+                            "start, so --erroronfail sees only the last one fail" % describe(script))
+
+
 def check_updates_reboot(scripts, failures):
     """No script turns on dnf-automatic's reboots (every kickstart)."""
     # Iterate over the scripts, here-document text included
@@ -1722,8 +1750,30 @@ def link_tools(tools, bin_dir):
             os.symlink(found, os.path.join(bin_dir, tool))
 
 
-def run_guard(guard, machine):
-    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited; what it showed on console 9; commands not found).
+def write_wait_stubs(bin_dir, state, sleep_fails):
+    """Write the sleep stub (and, if sleep_fails, a tail stub) that show whether the guard waits.
+
+    Normally, sleep succeeds at once WAIT_ROUNDS times, so a wait that ends
+    after one or a few good sleeps is seen to end; the next sleep makes the file
+    "waited" and kills the guard, which would otherwise wait for good. If
+    sleep_fails, it fails at once instead, as if it had been stopped, and so does
+    the first "tail -f"; only the second one makes "waited" and kills the guard.
+    A guard that then calls sleep 20 times spins, and is killed with no "waited".
+    """
+    held = ": > '%s/waited'; kill -KILL \"$PPID\"" % state
+    # Determine if sleep should fail
+    if sleep_fails:
+        write_stub(os.path.join(bin_dir, "sleep"), "#!/bin/sh\necho >> '%s/sleeps'\ntest \"$(wc -l < '%s/sleeps')\" -lt 20 || "
+                   "kill -KILL \"$PPID\"\nexit 1\n" % (state, state))
+        write_stub(os.path.join(bin_dir, "tail"), "#!/bin/sh\ntest \"$1\" = -f || exit 1\necho >> '%s/tails'\n"
+                   "test \"$(wc -l < '%s/tails')\" -lt 2 || { %s; }\nexit 1\n" % (state, state, held))
+    else:
+        write_stub(os.path.join(bin_dir, "sleep"), "#!/bin/sh\necho >> '%s/sleeps'\ntest \"$(wc -l < '%s/sleeps')\" -le %d || "
+                   "{ %s; }\nexit 0\n" % (state, state, WAIT_ROUNDS, held))
+
+
+def run_guard(guard, machine, sleep_fails=False):
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found).
 
     machine is a dictionary: name and sectors (the disk and its size; None
     for no disk), vendor and product (the SMBIOS strings; None for none),
@@ -1736,7 +1786,8 @@ def run_guard(guard, machine):
     session that is killed after GUARD_TIMEOUT seconds; as the user nobody
     when the checks run as root; and, where unshare works, in new network,
     IPC and UTS namespaces. Commands the shell reports as not found are
-    returned even if the guard hides their exit 127.
+    returned even if the guard hides their exit 127. The sleep stub, or with
+    sleep_fails the tail stub, kills a guard that waits (see write_wait_stubs).
     """
     with tempfile.TemporaryDirectory() as work:
         fakes = {"sys/block/%s/size" % machine["name"]: machine["sectors"],
@@ -1760,14 +1811,12 @@ def run_guard(guard, machine):
         state = os.path.join(work, "state")
         os.makedirs(bin_dir)
         os.makedirs(state)
-        marker = os.path.join(state, "waited")
         console = os.path.join(state, "tty9")
-        # Stub sleep: record that the guard waited, and fail so its wait loop ends
-        write_stub(os.path.join(bin_dir, "sleep"), "#!/bin/sh\n: > '%s'\nexit 1\n" % marker)
+        write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
         write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
-        link_tools(GUARD_TOOLS, bin_dir)
+        link_tools([tool for tool in GUARD_TOOLS if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
         command = guard
         # Iterate over the paths the guard uses; point each at its fake
         for path, fake in ((r"/sys(?=/)", os.path.join(work, "sys")), (r"/proc/cmdline\b", os.path.join(work, "cmdline")),
@@ -1785,7 +1834,7 @@ def run_guard(guard, machine):
         if os.path.exists(console):
             with open(console, encoding="utf-8", errors="replace") as handle:
                 shown = handle.read()
-        return code, os.path.exists(marker), shown, missing
+        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing
 
 
 def layout_mib(handler):
@@ -1797,6 +1846,11 @@ def layout_mib(handler):
 
 def check_lab_guard(handler, lines, scripts, pins, failures):
     """A %pre guard stops the install, with a message, on the wrong machine, disk or ISO, and lets the right ones through (lab VM)."""
+    early = [describe(s[0]) for s in scripts if s[0].type in (KS_SCRIPT_PRE, KS_SCRIPT_PREINSTALL)]
+    # Determine if a script besides the guard runs before the disks are partitioned
+    if len(early) > 1:
+        failures.append("lab: %d scripts run before the disks are partitioned (%s), expected only the guard, a %%pre; "
+                        "another could change a disk before the guard, or after it" % (len(early), ", ".join(early)))
     disk = pins["disk"]
     field = header_field(lines, "OS disk") or ""
     match = re.match(r"^/dev/([a-z]+),\s+at least\s+(\d+)\s+GiB\b", field)
@@ -1842,27 +1896,41 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
     good = {"name": disk, "sectors": minimum, "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/images/pxeboot/vmlinuz quiet", "keys": None}
     keyed = "BOOT_IMAGE=/images/pxeboot/vmlinuz ozo.rootkey=1 quiet"
-    # Iterate over the cases: (description, what differs from a good machine, should stop)
-    for description, changes, should_stop in (
-            ("a missing %s" % disk, {"sectors": None}, True),
-            ("a 10 GiB %s" % disk, {"sectors": 10 * 1024 * 1024 * 2}, True),
-            ("a %s one sector under %d GiB" % (disk, gib), {"sectors": minimum - 1}, True),
-            ("a %d GiB %s" % (gib, disk), {}, False),
-            ("a QEMU computer", {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}, True),
+    # The reason line each refusal must show, by kind
+    reasons = {"computer": "This computer isn't a Hyper-V virtual machine.",
+               "disk": "The first disk (%s) is missing or smaller than %d GiB." % (disk, gib),
+               "missing": "This ISO should hold an SSH public key, but it's missing.",
+               "damaged": "This ISO's SSH public key is damaged."}
+    # Iterate over the cases: (description, what differs from a good machine, the kind of refusal, or None if it should pass)
+    for description, changes, kind in (
+            ("a missing %s" % disk, {"sectors": None}, "disk"),
+            ("a 10 GiB %s" % disk, {"sectors": 10 * 1024 * 1024 * 2}, "disk"),
+            ("a %s one sector under %d GiB" % (disk, gib), {"sectors": minimum - 1}, "disk"),
+            ("a %d GiB %s" % (gib, disk), {}, None),
+            ("a QEMU computer", {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}, "computer"),
             ("a QEMU computer with ozo.guard=any-vm on the boot line",
-             {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)", "cmdline": "ozo.guard=any-vm"}, True),
-            ("a Microsoft computer that isn't a virtual machine", {"product": "Surface Pro 9"}, True),
-            ("a product name that only starts with 'Virtual Machine'", {"product": "Virtual Machine 2"}, True),
-            ("another vendor's 'Virtual Machine'", {"vendor": "Example Corporation"}, True),
-            ("a computer with no SMBIOS strings", {"vendor": None, "product": None}, True),
-            ("ozo.rootkey=1 and no key file", {"cmdline": keyed}, True),
-            ("ozo.rootkey=1 and an empty key file", {"cmdline": keyed, "keys": ""}, True),
-            ("ozo.rootkey=1 and a damaged key", {"cmdline": keyed, "keys": BAD_KEY}, True),
-            ("ozo.rootkey=1, a good key and a damaged one", {"cmdline": keyed, "keys": GOOD_KEY + BAD_KEY}, True),
-            ("a damaged key without ozo.rootkey=1", {"keys": BAD_KEY}, True),
-            ("ozo.rootkey=1 and two good keys", {"cmdline": keyed, "keys": GOOD_KEY + OTHER_KEY}, False),
-            ("a good key without ozo.rootkey=1", {"keys": GOOD_KEY}, False),
-            ("ozo.rootkey=10 and no key file", {"cmdline": "ozo.rootkey=10"}, False)):
+             {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)", "cmdline": "ozo.guard=any-vm"}, "computer"),
+            ("a Microsoft computer that isn't a virtual machine", {"product": "Surface Pro 9"}, "computer"),
+            ("a product name that only starts with 'Virtual Machine'", {"product": "Virtual Machine 2"}, "computer"),
+            ("another vendor's 'Virtual Machine'", {"vendor": "Example Corporation"}, "computer"),
+            ("a vendor name that only starts with 'Microsoft Corporation'", {"vendor": "Microsoft Corporation Ltd"}, "computer"),
+            ("a product name that only ends with 'Virtual Machine'", {"product": "Example Virtual Machine"}, "computer"),
+            ("a computer with no SMBIOS strings", {"vendor": None, "product": None}, "computer"),
+            ("ozo.rootkey=1 and no key file", {"cmdline": keyed}, "missing"),
+            ("ozo.rootkey=1 and an empty key file", {"cmdline": keyed, "keys": ""}, "missing"),
+            ("ozo.rootkey=1 and a damaged key", {"cmdline": keyed, "keys": BAD_KEY}, "damaged"),
+            ("ozo.rootkey=1, a good key and a damaged one", {"cmdline": keyed, "keys": GOOD_KEY + BAD_KEY}, "damaged"),
+            ("a damaged key without ozo.rootkey=1", {"keys": BAD_KEY}, "damaged"),
+            ("ozo.rootkey=1 and a damaged key with no newline", {"cmdline": keyed, "keys": JUNK}, "damaged"),
+            ("a damaged key with no newline, without ozo.rootkey=1", {"keys": JUNK}, "damaged"),
+            ("ozo.rootkey=1, a good key and a damaged one with no newline", {"cmdline": keyed, "keys": GOOD_KEY + JUNK}, "damaged"),
+            ("ozo.rootkey=1 and a file with only a blank line", {"cmdline": keyed, "keys": "\n"}, "damaged"),
+            ("ozo.rootkey=1 and a good key with no newline", {"cmdline": keyed, "keys": GOOD_KEY.rstrip("\n")}, None),
+            ("an empty key file without ozo.rootkey=1", {"keys": ""}, None),
+            ("ozo.rootkey=1 and two good keys", {"cmdline": keyed, "keys": GOOD_KEY + OTHER_KEY}, None),
+            ("a good key without ozo.rootkey=1", {"keys": GOOD_KEY}, None),
+            ("ozo.rootkey=10 and no key file", {"cmdline": "ozo.rootkey=10"}, None)):
+        should_stop = kind is not None
         machine = dict(good)
         machine.update(changes)
         code, waited, shown, missing = run_guard(guard, machine)
@@ -1890,6 +1958,11 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
             for text in ("Nothing was written", "Turn this computer off", "\x1b[12;9]"):
                 if text not in shown:
                     failures.append("lab: the disk guard doesn't show %r on console 9 for %s" % (text, description))
+            given = [name for name, reason in reasons.items() if reason in shown]
+            # Determine if it gives the wrong reason, none, or more than one
+            if given != [kind]:
+                failures.append("lab: the disk guard must show the reason %r for %s, but shows %s"
+                                % (reasons[kind], description, " and ".join(repr(reasons[name]) for name in given) or "no known reason"))
             # Determine if it offers to try again for anything but the disk, or not for the disk
             if ("or try again" in shown) != ("sectors" in changes):
                 failures.append("lab: the disk guard must say 'or try again' for a wrong disk and nothing else, "
@@ -1897,13 +1970,27 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
         # Determine if it showed something without stopping
         if not should_stop and shown:
             failures.append("lab: the disk guard shows a message for %s, which it lets through" % description)
+    # Run the guard once more, on a machine it refuses, with a sleep that fails
+    code, waited, _shown, _missing = run_guard(guard, dict(good, sectors=None), sleep_fails=True)
+    # Determine if the guard stopped waiting, or went round its loop without stopping
+    if not waited:
+        failures.append("lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit %s); use "
+                        "'while :; do sleep 3600 || tail -f /dev/null; done'" % code)
+    # Run the guard again with a wait that ends at once; it must still fail, so the install stops
+    ended, loops = re.subn(r"\bwhile (?::|true);", "while false;", guard)
+    code = run_guard(ended, dict(good, sectors=None))[0] if loops else 0
+    # Determine if the guard has no such loop, or lets the install carry on
+    if not code:
+        failures.append("lab: the disk guard must end with 'exit 1' after its 'while :;' loop, so that the install stops "
+                        "even if the wait ends")
 
 
 def run_key_section(text, keys, existing):
-    """Run the key section on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode).
+    """Run the key section on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its output).
 
     keys is the ISO's key file and existing is root's authorized_keys
-    before the section runs; None for none. Sandboxed as in run_guard.
+    before the section runs; None for none. The output is what Anaconda would
+    put in the section's log. Sandboxed as in run_guard.
     """
     with tempfile.TemporaryDirectory() as work:
         bin_dir = os.path.join(work, "bin")
@@ -1925,12 +2012,50 @@ def run_key_section(text, keys, existing):
         write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
         link_tools(GUARD_TOOLS + ("chmod", "install", "mkdir"), bin_dir)
         command = text.replace("/mnt/sysroot", os.path.join(work, "state", "sysroot")).replace(KEY_FILE, key_file)
-        code = sandboxed(command, "/bin/bash", work, {"PATH": bin_dir, "LC_ALL": "C"}, os.path.join(work, "stderr"))
+        output = os.path.join(work, "state", "output")
+        code = sandboxed("exec > '%s'\n%s" % (output, command), "/bin/bash", work, {"PATH": bin_dir, "LC_ALL": "C"},
+                         os.path.join(work, "stderr"))
+        with open(output, encoding="utf-8", errors="replace") as handle:
+            logged = handle.read()
         # Determine if there's no authorized_keys
         if not os.path.exists(path):
-            return code, None, None, None
+            return code, None, None, None, logged
         with open(path, encoding="ascii", errors="replace") as handle:
-            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777
+            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged
+
+
+def logs_keys(logged, keys):
+    """Return whether a log holds the fingerprint (as the ssh-keygen stub prints it) of each of the keys and nothing else's, or "none" if there are no keys."""
+    wanted = ["SHA256:" + line.split()[1] for line in (keys or "").splitlines()]
+    return re.findall(r"SHA256:\S+", logged) == wanted and ("none" in logged) == (not wanted)
+
+
+def check_lab_order(posts, failures):
+    """The first %post expires root's password straight after "set -e", then sets up SSH before anything that could fail (lab VM)."""
+    # Iterate over the %post sections; find the one that expires root's password
+    for position, (script, commands, _error) in enumerate(posts):
+        expiry = [n for n, c in enumerate(commands or []) if is_expiry(effective(c.words), "root")]
+        # Determine if the section doesn't expire it
+        if not expiry:
+            continue
+        before = [c for c in commands[:expiry[0]] if not errexit_change(effective(c.words))]
+        # Determine if anything else runs first, in this section or an earlier one
+        if before or position:
+            first = "'%s'" % before[0].text() if before else describe(posts[0][0])
+            failures.append("policy: 'chage -d 0 root' must come straight after 'set -e' in the first %%post, before %s, "
+                            "whose failure would leave the published password unexpired" % first)
+        drop_in = [n for n, c in enumerate(commands) if c.mentions(r"/etc/ssh/sshd_config\.d/")]
+        # Iterate over the commands; the drop-in must come before the first that could fail
+        for index, command in enumerate(commands):
+            # Determine if the command is something else
+            if base(effective(command.words)) not in FALLIBLE:
+                continue
+            # Determine if the SSH drop-in comes later, or never
+            if not drop_in or drop_in[0] > index:
+                failures.append("ssh: the sshd drop-in must come before '%s' in %s, or its failure would leave the "
+                                "installer's SSH settings" % (command.text(), describe(script)))
+            break
+        return
 
 
 def check_lab_key(scripts, path, failures):
@@ -1949,6 +2074,14 @@ def check_lab_key(scripts, path, failures):
     if script.inChroot or not script.errorOnFail or shell_of(script.interp) != "bash":
         failures.append("key: %s must have --nochroot, --erroronfail and --interpreter=/usr/bin/bash" % describe(script))
         return
+    # Determine if the fingerprints it prints aren't kept on the installed system
+    if script.logfile != KEY_LOG:
+        failures.append("key: %s logs to %r, expected --log=%s, which keeps the key's fingerprint" % (describe(script), script.logfile, KEY_LOG))
+    # Determine if no chroot %post before it expires root's password
+    if not [s for s in scripts if s[0].type == KS_SCRIPT_POST and s[0].inChroot and s[0].lineno < script.lineno
+            and [c for c in s[1] or [] if is_expiry(effective(c.words), "root")]]:
+        failures.append("key: %s must come after the %%post with 'chage -d 0 root', or a failure in it would leave "
+                        "root's published password unexpired" % describe(script))
     text = script_text(script)
     problems = guard_command_problems(text)
     # Determine if the section runs commands by path, or ones worked out at run time
@@ -1960,8 +2093,11 @@ def check_lab_key(scripts, path, failures):
             ("no key", None, None, None, False),
             ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False),
             ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False),
-            ("a damaged key", BAD_KEY, None, None, True)):
-        code, found, mode, folder_mode = run_key_section(text, keys, before)
+            ("a damaged key", BAD_KEY, None, None, True),
+            ("a damaged key with no newline", JUNK, None, None, True),
+            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False),
+            ("an empty key file", "", None, None, False)):
+        code, found, mode, folder_mode, logged = run_key_section(text, keys, before)
         # Determine if the section failed or passed wrongly
         if (code != 0) != should_fail:
             failures.append("key: with %s, %s exits %s" % (description, describe(script), code))
@@ -1972,6 +2108,10 @@ def check_lab_key(scripts, path, failures):
         elif found is not None and (mode != 0o600 or (before is None and folder_mode != 0o700)):
             failures.append("key: with %s, authorized_keys is %o and its folder %o, expected 600 and 700"
                             % (description, mode, folder_mode))
+        # ElseIf determine if it doesn't log each key's fingerprint, or that there's none
+        elif not should_fail and not logs_keys(logged, keys):
+            failures.append("key: with %s, %s logs %r, expected each key's fingerprint, or 'none' for no key"
+                            % (description, describe(script), logged))
 
 
 def check_guest_firmware(handler, failures):
@@ -2104,6 +2244,9 @@ def cmd_lint(version, path):
         # File is a guest; check that it installs on BIOS and UEFI alike
         check_guest_firmware(handler, failures)
 
+    # A failed command stops the install
+    check_errexit(posts, failures)
+
     # SSH accepts keys only, in a lab file and any other file that isn't opted in by name
     check_ssh(handler, scripts, os.path.basename(path) in PASSWORD_SSH, failures)
 
@@ -2120,6 +2263,7 @@ def cmd_lint(version, path):
             check_lab_disk(handler, lines, pins, failures)
             check_lab_guard(handler, lines, scripts, pins, failures)
             check_lab_key(scripts, path, failures)
+            check_lab_order(posts, failures)
         # Iterate over the script sections; the SSH and update checks read only bash and sh
         for script, _commands, _error in scripts:
             if shell_of(script.interp) == "skip":

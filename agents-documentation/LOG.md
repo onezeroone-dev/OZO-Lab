@@ -2,6 +2,60 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-10 (the whole session: review, fixes, nested installs, audits)
+
+- Agents: the consultant, PaulBlart, Linny, Pshelly, Contesta.
+- PaulBlart on D18 and D19: nothing critical or high. F1, F4 and F5 fixed (D22); F6 is a README sentence (STATUS step 3). F2, F3 and I4 concern the mail relay: the Debian hands-off plan in OZO-Lab-Customize-ISOs.
+- During Contesta's first audit a mutation script overwrote a file in the installed Pester module; repaired and checked (claude/knowledge/powershell-pitfalls.md).
+
+## 2026-12-10 (Contesta's re-run and audit: green and sound)
+
+- Agents: Contesta (audit), Linny (two cases). No installer file changed. Her run: static 217, Linux 268 + 284, exit 0.
+- **Earlier mutants, all killed:** A01-A03, A06-A10, A16, A16b, A23, A32, B01, B02, B04, B05, B07, B08, B08b, B09, B09b, B14, B15, B15b, B23, B24, S08, S08b.
+- **New, killed:** A40 `exit 0` after the loop; A41 no `exit 1`; A45 sleep backgrounded; A46 break when tail ends; A50 Python `%pre` first; B42 break when tail ends; B44 other owner name; B46 `include_command`; B47 empty `early_command`; B51-B56 layout values; X01-X03, X05, X06, X21-X23, X25-X29 wait-stub checkers gutted; L01-L03, L06-L15 `check_layout_fits` gutted; R04-R06, R08-R19 runner; S08d, S08g, S08h.
+- **Survived, fine:** A42-A44, A47-A49, B40, B41, B45, B50, L04, L05, R01-R03, R07 (waits over 20 good sleeps; contrived or equivalent).
+- **Survived, now killed:** L16 (Debian `l17`), X24 (AlmaLinux `g50`); Linux 269 + 285, the new cases run alone. S08i (`ADDFSNRootPermissions` emptied), killed by Pshelly, whose runner stand-in now covers `wsl` too; static 220/220 on 7 and 5.1.
+
+## 2026-12-10 (PS-2: the Debian layout fits its minimum disk)
+
+- Agents: Linny. No installer file changed.
+- `pscheck.py` (`check_layout_fits`): the recipe's minimum sizes fit the header's minimum disk, and `guided_size` (or its percentage) fits the volume group on it. Checked against partman-auto 177 and partman-auto-lvm 103's source: a recipe too large for the disk is skipped without a question, so d-i uses one of its own.
+- Nine failing cases (`l08`-`l16`; all fail on the old check) and one that must pass (`p21`); Debian 274 to 284. Run: the `l` cases, `p15`-`p21` and the baseline, not the full suite. AlmaLinux already has this check (`g11`).
+
+## 2026-12-10 (small PowerShell items)
+
+- Agents: Pshelly. No build file changed.
+- Tests, 165 to 217: permissions go only to groups the configuration defines (S08, S08b); the stray-write check also finds `setx` and the `Session Manager` key; `Invoke-LinuxTests.ps1` has tests (`OZO-Lab.LinuxRunner.Tests.ps1`, no WSL) and needs each suite's last line to be its passing `SUMMARY`, else exit 2.
+- Each fails on the old runner (14 of 31) or on mutants of a copy (an undefined group in each of three sections, which the old tests passed; runner without `^`, with 0 files, exit 1, output dropped, `-u nobody`, no `Max`, no NUL strip, first line; a stray `setx` and registry write in each build script).
+- Static 217/217 on 7 and 5.1; Linux 268 + 274, exit 0.
+
+## 2026-12-10 (Contesta's audit of D18-D22's tests, second half)
+
+- Agents: Linny. No installer file changed.
+- **Mutants that survived, now killed** (22 new cases; run against the old checks in a copy, all 22 fail): the reason line, A08, A09, B05 (`g43`-`g47`, `d57`-`d60`); exact SMBIOS strings, A06, B04 (`g48`, `d61`) and A07 (`g49`, `d62`); Debian's `ssh-keygen` outside `chroot /target`, B15, B15b (Debian `key13`, `key14`); the fingerprint log, A23 (AlmaLinux `key12`-`key15`) and B14 (Debian `key15`, `key16`).
+- **The stale `/tmp/tmp*-ks.cfg` files:** `ksvalidator` left one per run (confirmed). The suite now points its `TMPDIR` at the work folder (`x08`), and the AlmaLinux WSL's old ones are deleted, except 22 copies of other projects' kickstarts.
+- Linux suites 268 + 274, exit 0; static 165/165 on 7 and 5.1.
+
+## 2026-12-10 (Contesta's audit of D18-D22's tests, first half fixed)
+
+- Agents: Contesta (audit), Linny.
+- **Must fix:** the suites' good `sleep` killed the guard at once, so waits that end passed. It now succeeds 20 times first. New `exit 1` after AlmaLinux's wait, checked.
+- **Mutants that survived, now killed** (run in copies; baselines pass): wait ends after a good sleep, A01/B01 (`g38`, `d51`), A02/B02 and A03 (same checks); wait of 9 rounds, A32/B24 (`g39`, `d52`); a command before `chage`, A16 and A16b (`t38`, and `t39` for an earlier `%post`); a partman answer not taken back, B07, B08, B08b, B23 (`d53`, `d54`; new list `HARMLESS_PARTMAN`); `preseed/early_command`, B09, B09b (`d55`, `d56`); a second `%pre` or a `%pre-install`, A10 (`g41`, `g42`). `g40`: no `exit 1`.
+- Linux suites 256 + 264; static 165/165 on 7 and 5.1. No installs: the AlmaLinux `exit 1` is untried in a guest (reached only if the wait ends).
+
+## 2026-12-10 (nested installs of D22)
+
+- Agents: Linny.
+- D22 proved in nested UEFI guests on `ozo-lab-alma10`, both files byte for byte as in the working tree: full installs with a throwaway key, refused guards with their waits killed, and late failures (Debian: a damaged key; AlmaLinux: a copy with `false` in `%post`). No defects; no code changed, so no suite run.
+- Corrected in the notes: a seen `device_remove_lvm=false` is never asked again (D22 said it would be); safe.
+- Not covered: Hyper-V, Secure Boot, the ISOs' own menus.
+
+## 2026-12-10 (PaulBlart's findings in the Linux installers)
+
+- Agents: PaulBlart (review), Linny.
+- D22: F1, F4 and F5 fixed in both installer files, each with tests that fail on the old files. The library's errexit rule copied to the AlmaLinux suite, whose AlmaLinux 10 guest fixture gained the library's `set -euo pipefail`.
+- Linux suites 249 + 258; static 165/165 on 7 and 5.1. No installs: nested ones are a separate job.
+
 ## 2026-12-10 (pins)
 
 - Agents: the consultant, Pshelly.

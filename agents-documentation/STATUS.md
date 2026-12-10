@@ -8,6 +8,8 @@ The lab's answer files, kickstart and preseed for the OZO Lab rework
 `OZO-AD-Lab` on 2026-12-05; never create a new repo with that name. Everything
 inside the AD VMs keeps "AD". Next release **v2.0.0** (D6), immutable (D8).
 
+- **2026-12-10 (D22; Linny):** PaulBlart's F1, F4 and F5 fixed in both Linux
+  installer files, and proved in nested guests (LOG.md). Not on Hyper-V.
 - **2026-12-10:** every pin raised to the newest versions (D21), and the lab
   configuration's delegations and passwords corrected (D20).
 - **2026-12-09 (D16, D18, D19; Linny):** the Linux installer files are here.
@@ -18,9 +20,9 @@ inside the AD VMs keeps "AD". Next release **v2.0.0** (D6), immutable (D8).
   (D11-D15 in [DECISIONS.md](DECISIONS.md)).
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
-equivalent, 165/165 (2026-12-10); Linux `pwsh Tests/Invoke-LinuxTests.ps1`,
-236 + 247 (2026-12-09). **Contesta hasn't audited** D18-D21's tests; before
-them, green and sound.
+equivalent, 220/220; Linux `pwsh Tests/Invoke-LinuxTests.ps1`, 269 + 285. Contesta's run,
+2026-12-10: all green, and the tests sound (static 217, Linux 268 + 284; the
+last case of each Linux suite, `g50` and `l17`, came after it and passed on its own, as did three of the static tests).
 
 ## Blocker
 
@@ -28,31 +30,26 @@ None.
 
 ## Next steps
 
-1. **PaulBlart: review D18 and D19's blocks** in `Builds/AlmaLinux` and
-   `Builds/Debian` (the guards, the key blocks), and `extendedKeyUsage` on the
-   mail relay's CA.
-2. **Contesta: audit** D18 and D19's test cases (`g14`-`g33`, `d26`-`d41`,
-   `key01`-`key11`) and the 11 new static tests (D20, D21).
-3. **Linux suites, follow-ups:** copy the library's errexit rule to
-   `Tests/Linux/AlmaLinux/kscheck.py` (Linny); give `Invoke-LinuxTests.ps1`
-   tests, and require the suite's `SUMMARY: all checks passed` line (Pshelly);
-   the library follow-ups PS-1 and PS-2 apply to the Debian lab file too.
-4. **Pshelly, small:** the server's `$GalleryModules` installs OZOFiles before
-   OZOLogger, so `Install-Module` may fetch the *latest* OZOLogger first
-   (harmless while it equals the pin). Moving OZOLogger up might avoid it.
-   Optional: extend the stray-write check to `setx /M` and the
-   `Session Manager\Environment` registry key.
-5. **Commela:** README, "The Linux installer files" ("Disks" and "First login"
+1. **Contesta, small:** the five cases added after the last audit (`g50`,
+   `l17`, three static). `l17` can't tell a maximum of 5000 from "no maximum";
+   a maximum of 2500 (expect 35538 MB) would catch both (Linny).
+2. The reviews, fixes and nested installs of 2026-12-10 are done (D22,
+   LOG.md). Nothing is left to code here that's known.
+3. **Commela:** README, "The Linux installer files" ("Disks" and "First login"
    predate D18 and D19, and "First login" lacks `-PublicKeyPath`); the
    customizer's old name `ozo-ad-lab-customize-isos` (steps table, Release
-   contents, evaluation terms); both installer files' comments.
-6. **Next lab rebuild** (the human): read "exists after N tries" in the DC
+   contents, evaluation terms); both installer files' comments, and both
+   `run-tests.sh` headers; the exit-code table's code 2 ("or ended before
+   saying that its checks passed"); one new sentence (PaulBlart's F6): after a
+   suspected compromise, delete the VM **and all its disks**, because a
+   reinstall keeps the data disks.
+4. **Next lab rebuild** (the human): read "exists after N tries" in the DC
    transcript (D14); check the client's final restart about 2 minutes after
    its first, that the task removed itself, and autologon (D15).
-7. **Lawra, before release:** the README's CDDL sentence, and Linux names
+5. **Lawra, before release:** the README's CDDL sentence, and Linux names
    missing from its Trademarks list.
-8. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
-9. **Release** (global STATUS): CHANGELOG dates, `merge-release`, v2.0.0; its
+6. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
+7. **Release** (global STATUS): CHANGELOG dates, `merge-release`, v2.0.0; its
    SHA then goes into Implement-Prerequisites (step 2a).
 
 ## Done but unverified

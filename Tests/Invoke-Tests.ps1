@@ -2,7 +2,7 @@
     .SYNOPSIS
     Runs the OZO Lab static tests.
     .DESCRIPTION
-    Imports Pester 5.5 or later explicitly (Windows PowerShell 5.1 ships with Pester 3.4) and PSScriptAnalyzer, then runs every test in the Tests\Static folder. The tests only read the build files: they need no elevation, no Hyper-V, no lab VM and no network. Exits with 0 only when the whole run passed; otherwise with the number of failed tests, containers and blocks (at least 1). Writes a warning naming each skipped test, with the reason given to Set-ItResult -Skipped -Because, if any; skipped tests don't change the exit code.
+    Imports Pester 5.5 or later explicitly (Windows PowerShell 5.1 ships with Pester 3.4) and PSScriptAnalyzer, then runs every test in the Tests\Static folder. The tests only read the build files, and run Invoke-LinuxTests.ps1 with a stand-in for wsl.exe: they need no elevation, no Hyper-V, no lab VM, no WSL and no network. Exits with 0 only when the whole run passed; otherwise with the number of failed tests, containers and blocks (at least 1). Writes a warning naming each skipped test, with the reason given to Set-ItResult -Skipped -Because, if any; skipped tests don't change the exit code.
     .PARAMETER Output
     Specifies the Pester output verbosity: None, Normal, Detailed or Diagnostic. The default is Normal.
     .EXAMPLE

@@ -82,11 +82,30 @@ for its addresses in the full installs. Not Hyper-V; Secure Boot off.
   Linux console's `ESC [ 12 ; 9 ]`, which brings console 9 to the front
   (`console_codes(4)`). It needs no `chvt`, which Debian's installer lacks; `awk`
   prints it because a preseed may hold neither a backslash nor `[`.
+- **`ksvalidator` leaves a copy of the kickstart behind,** `tmp*-ks.cfg` in
+  `TMPDIR` (or `/tmp`), each run: pykickstart's `preprocessKickstart` makes it.
+  Set `TMPDIR` to a folder that's removed, as `run-tests.sh` does, but not for
+  the checks: their sandbox runs as `nobody`, who can't enter a `mktemp -d`
+  folder. **Verified** 2026-12-10 (EL10).
 - **`ssh-keygen -lf` exits 0 if any line is good,** and skips the bad ones, so
-  the guard compares its output's line count with the file's. A key whose
+  the guard compares its output's line count with the file's (counted with
+  `grep -c ''`: `wc -l` misses a last line with no newline). A key whose
   bytes were changed but still parses passes. **Verified**.
 - The self-test's `sub` replaces the first match only: a new section before the
-  main `%post` broke two cases that looked for `set -euo pipefail`.
+  main `%post` broke two cases that looked for `set -euo pipefail`. (Since D22
+  the key section comes after the main `%post`.)
+- **D22, nested, 2026-12-10:** a full install with a key, file unchanged:
+  no script failed, the password was expired, the key section ran last and
+  found `/ozo-root-keys.cfg`, modes and contexts as above. A copy whose main
+  `%post` fails right after the drop-in: Anaconda stops with "error running
+  the kickstart script", password expired, drop-in in place; the key section
+  never runs. Refused guard: killing `sleep` leaves `tail` waiting; killing
+  the `%pre` shell and `tail` aborts Anaconda (`ScriptError`). Nothing
+  written. **Verified**.
+- **The suites' stubs kill a guard that waits** (exit -9), because its wait never
+  ends, but only after 20 good sleeps: killing it at the first one passed waits
+  that end (Contesta, A01). Another run makes `sleep` and the first `tail -f` fail, and the guard
+  must still be waiting (D22).
 
 ## Pitfalls and fixes
 

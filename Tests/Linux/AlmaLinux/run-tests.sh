@@ -18,6 +18,8 @@
 #        at any depth in between; no exit comes before it; and no later
 #        command changes passwords or ageing, touches /etc/shadow or runs
 #        code the checks can't read;
+#      - every shell %post with more than one command has "set -e" on from
+#        the start, and never turns it off;
 #      - no script sets, removes or unlocks a password (chpasswd, newusers,
 #        "passwd --stdin", "passwd -d", "passwd -u", "useradd -p",
 #        "usermod -p", "usermod -U");
@@ -48,13 +50,15 @@
 #        Hyper-V virtual machine with an sda of N GiB, and otherwise (a
 #        missing sda, a 10 GiB one or one a sector under N GiB; any other
 #        SMBIOS vendor or product name; ozo.rootkey=1 on the boot line with
-#        no SSH public key on the ISO, or a damaged key) shows a message on
-#        console 9, waits and exits non-zero, running no command by path and
+#        no SSH public key on the ISO, or a damaged key) shows a message with
+#        the right reason on console 9 and waits for good, even if sleep fails, running no command by path and
 #        hiding no "not found"; a %post --nochroot section that adds the
-#        ISO's SSH public key, if it has one, to root's authorized_keys, and
-#        fails for a damaged one; no public key in the file itself; every
+#        ISO's SSH public key, if it has one, to root's authorized_keys, after
+#        root's password is expired, logs its fingerprint, and fails for a damaged one; no public key in the file itself; every
 #        script section bash or sh, so the SSH and update checks can read
-#        it; an sshd drop-in, read before 50-redhat.conf, with
+#        it; the main %post expiring root's password and
+#        writing the sshd drop-in before any command that could fail;
+#        an sshd drop-in, read before 50-redhat.conf, with
 #        PermitRootLogin prohibit-password, PasswordAuthentication no and
 #        KbdInteractiveAuthentication no, and nothing else changing the SSH
 #        configuration; and dnf-automatic installed, enabled with
@@ -140,8 +144,8 @@ while IFS= read -r file; do
     fi
     echo "  version: $version"
 
-    # 2. Determine if ksvalidator accepts the file
-    if ksvalidator -e -v "$version" "$file" > "$WORK_DIR/out" 2>&1; then
+    # 2. Determine if ksvalidator accepts the file; it leaves a copy (tmp*-ks.cfg) in TMPDIR each time, so use the work directory
+    if TMPDIR="$WORK_DIR" ksvalidator -e -v "$version" "$file" > "$WORK_DIR/out" 2>&1; then
         # File is valid; report it
         echo "  ok: ksvalidator -e -v $version"
     else

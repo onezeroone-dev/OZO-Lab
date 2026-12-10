@@ -136,9 +136,34 @@ APT_KEYS = {key.lower(): key for key in (
     "Unattended-Upgrade::Verbose",
 )}
 
-# Tools the disk guard may use besides sleep, logger and the shell's built-ins
+# The answers a lab file's guard must take back when it refuses an install, and to what, so the installer asks before it partitions
+UNDONE = {
+    "partman-auto/method": "",
+    "partman/confirm": "false",
+    "partman/confirm_nooverwrite": "false",
+    "partman-lvm/confirm": "false",
+    "partman-lvm/confirm_nooverwrite": "false",
+    "partman-lvm/device_remove_lvm": "false",
+    "partman-md/device_remove_md": "false",
+}
+
+# MB of the disk kept back for the partition table, partition alignment and LVM's own data, rounded up generously
+LAYOUT_OVERHEAD_MB = 16
+
+# The only other partman settings a lab file may have: none lets partitioning run unasked once the guard has emptied partman-auto/method
+HARMLESS_PARTMAN = (
+    "partman/choose_partition", "partman/default_filesystem", "partman/early_command", "partman/mount_style",
+    "partman-auto/choose_recipe", "partman-auto/disk", "partman-auto/expert_recipe",
+    "partman-auto-lvm/guided_size", "partman-auto-lvm/new_vg_name",
+    "partman-partitioning/choose_label", "partman-partitioning/confirm_write_new_label", "partman-partitioning/default_label",
+)
+
+# Tools the disk guard may use besides sleep, logger, debconf-set and the shell's built-ins
 GUARD_TOOLS = ("awk", "cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
 GUARD_TIMEOUT = 10
+
+# Good sleeps the guard must get through before the checks believe it waits for good
+WAIT_ROUNDS = 20
 
 # The SMBIOS strings (system vendor and product name) of a Hyper-V virtual machine
 HYPERV = ("Microsoft Corporation", "Virtual Machine")
@@ -149,11 +174,12 @@ KEY_FILE = "/ozo-root-keys.cfg"
 GOOD_KEY = "ssh-ed25519 GOODKEY1 ozo-lab-operator\n"
 OTHER_KEY = "ssh-ed25519 GOODKEY2 ozo-lab-operator\n"
 BAD_KEY = "ssh-ed25519 DAMAGED ozo-lab-operator\n"
+JUNK = "junk"
 
 # The stub: like ssh-keygen -lf -, it prints a line for each good key, skips the bad ones, and fails only if none is good
 KEYGEN_STUB = """#!/bin/sh
 found=0
-while read -r _type key _comment; do
+while read -r type key _comment || test -n "$type"; do
     case $key in
         GOODKEY*) echo "256 SHA256:$key"; found=1;;
     esac
@@ -960,6 +986,10 @@ def check_passwords(preseed, failures):
         if found is None:
             failures.append(problem or f"policy: account '{name}' has a password but preseed/late_command has no top-level 'in-target chage -d 0 {name}'")
             continue
+        before = [command for command in commands[:found] if not (command.kind == "simple" and errexit_change(command.words) is not None)]
+        # Determine if a lab file's late_command runs anything else first, whose failure would leave the published password in use
+        if is_lab(preseed) and name == "root" and before:
+            failures.append(f"policy: 'in-target chage -d 0 {name}' must come straight after 'set -e' in preseed/late_command, or a step that fails before it would leave the published password unexpired")
         # Iterate over the commands after the chage; none may change passwords or their ageing
         for command in commands[found + 1:]:
             # Determine if the command is simple and not another account's expiry
@@ -1051,12 +1081,17 @@ def check_network(preseed, failures):
             failures.append(f"network: header Hostname is '{shown}' but netcfg/hostname is '{forced}'")
 
 
+def recipe_entries(recipe):
+    """Return the entries of an expert_recipe, which each end with a lone "."."""
+    entries = re.split(r"(?:^|\s)\.(?=\s|$)", recipe.split("::", 1)[-1])
+    return [entry for entry in entries if entry.strip()]
+
+
 def lvm_volumes_mb(recipe):
     """Return the total of the minimum sizes, in MB, of the $lvmok{ } entries in an expert_recipe."""
     total = 0
-    body = recipe.split("::", 1)[-1]
-    # Iterate over the recipe's entries, which end with a lone "."
-    for entry in re.split(r"(?:^|\s)\.(?=\s|$)", body):
+    # Iterate over the recipe's entries
+    for entry in recipe_entries(recipe):
         words = entry.split()
         # Determine if it's a logical volume with a numeric minimum
         if "$lvmok{" in entry and words and words[0].isdigit():
@@ -1067,14 +1102,23 @@ def lvm_volumes_mb(recipe):
 def last_volume_bounded(recipe):
     """Return True if the last $lvmok{ } entry in an expert_recipe has a maximum size."""
     maximum = None
-    # Iterate over the recipe's entries, which end with a lone "."; keep the last volume's maximum
-    for entry in re.split(r"(?:^|\s)\.(?=\s|$)", recipe.split("::", 1)[-1]):
+    # Iterate over the recipe's entries; keep the last volume's maximum
+    for entry in recipe_entries(recipe):
         words = entry.split()
         # Determine if it's a logical volume
         if "$lvmok{" in entry and len(words) > 2:
             maximum = words[2]
     # partman reads -1, and the old 1000000000, as no maximum
     return maximum not in (None, "-1", "1000000000")
+
+
+def decimal_mb(size):
+    """Return a partman size such as "36 GB" in MB (10^6 bytes), or None if it isn't a number with a decimal unit."""
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*([kKMGT]?)B?$", size)
+    # Determine if the size isn't a number with a decimal unit
+    if not match:
+        return None
+    return float(match.group(1)) * {"": 1e-6, "k": 1e-3, "K": 1e-3, "M": 1, "G": 1e3, "T": 1e6}[match.group(2)]
 
 
 def check_lvm_size(preseed, failures):
@@ -1099,23 +1143,93 @@ def check_lvm_size(preseed, failures):
     # Determine if the size is a smaller percentage, which the checks can't work out
     if percent:
         return
-    # Parse the size and its unit
-    match = re.match(r"^(\d+(?:\.\d+)?)\s*([kKMGT]?)B?$", size)
+    guided = decimal_mb(size)
     # Determine if the size isn't a number with a decimal unit
-    if not match:
+    if guided is None:
         failures.append(f"lvm: partman-auto-lvm/guided_size is '{size}', which the checks can't read; use max, N% or a number with kB, MB, GB or TB")
         return
-    # Convert the size to MB and total the recipe's volumes
-    scale = {"": 1e-6, "k": 1e-3, "K": 1e-3, "M": 1, "G": 1e3, "T": 1e6}[match.group(2)]
-    guided = float(match.group(1)) * scale
     needed = lvm_volumes_mb(preseed.get("partman-auto/expert_recipe", ""))
     # Determine if the volumes don't fit in the size
     if guided < needed:
         failures.append(f"lvm: partman-auto-lvm/guided_size is {size} but the recipe's logical volumes need {needed} MB, so the installer would stop at a question it never shows")
 
 
+def minimum_disk(preseed):
+    """Return the match for the header's OS disk, "<disk>, at least N GiB" (group 1 the disk, group 2 N), or None."""
+    return re.match(r"^(/dev/[a-z]+),\s+at least\s+(\d+)\s+GiB\b", preseed.header_field("OS disk") or "")
+
+
+def check_layout_fits(preseed, failures):
+    """The recipe's minimum sizes fit the header's minimum disk, and guided_size fits the volume group on it.
+
+    The header counts in GiB (2^30 bytes); the recipe and guided_size count in
+    MB and GB (10^6 and 10^9 bytes). An entry starts with its minimum,
+    priority and maximum: only the minimum has to fit, because partman grows
+    an entry only into free space, and only if its priority is more than its
+    minimum. If the minimums don't fit, partman skips the recipe and uses one
+    of its own. If guided_size doesn't fit, the installer stops for good, as
+    it does for a small one (see check_lvm_size).
+    """
+    header = minimum_disk(preseed)
+    method = preseed.get("partman-auto/method")
+    # Determine if check_disk reports the file anyway, because there's no minimum disk or no automatic partitioning
+    if not header or not method:
+        return
+    usable = int(int(header.group(2)) * 2 ** 30 / 1e6) - LAYOUT_OVERHEAD_MB
+    total = 0
+    volumes = 0
+    outside = 0
+    # Iterate over the recipe's entries; add up the minimums, and the most the partitions outside LVM may grow to
+    for entry in recipe_entries(preseed.get("partman-auto/expert_recipe", "")):
+        words = entry.split()
+        # Determine if a size isn't a plain number, such as swap sized as a percentage of the RAM
+        if len(words) < 3 or not all(re.match(r"^\d+$", word) for word in words[:2]) or not re.match(r"^(\d+|-1)$", words[2]):
+            failures.append(f"disk: the recipe entry '{shorten(words)}' has a size the checks can't read; use a number of MB")
+            return
+        minimum, priority, maximum = (int(word) for word in words[:3])
+        total += minimum
+        # Determine if it's a logical volume, or a partition that may grow
+        if "$lvmok{" in entry:
+            volumes += minimum
+        elif priority > minimum:
+            # partman reads -1, and the old 1000000000, as no maximum
+            outside += max(minimum, maximum) if maximum not in (-1, 1000000000) else float("inf")
+        else:
+            outside += minimum
+    # Determine if the minimums don't fit the disk
+    if total > usable:
+        failures.append(f"disk: the recipe's minimum sizes total {total} MB but the header's {header.group(2)} GiB disk has room for {usable} MB, so the installer would use a recipe of its own")
+        return
+    # Determine if the file doesn't partition with LVM
+    if method != "lvm":
+        return
+    # The volume group gets what the other partitions leave, and never less than its volumes' minimums
+    group = max(volumes, usable - outside)
+    size = (preseed.get("partman-auto-lvm/guided_size") or "").strip()
+    percent = re.match(r"^(\d+)\s*%$", size)
+    guided = group * int(percent.group(1)) / 100 if percent else decimal_mb(size)
+    # Determine if the size is the whole volume group, or one that check_lvm_size reports
+    if guided is None:
+        return
+    # Determine if the size doesn't fit the volume group
+    if guided > group:
+        failures.append(f"lvm: partman-auto-lvm/guided_size is {size} but the volume group may have only {group} MB on the header's {header.group(2)} GiB disk, so the installer would stop at a question it never shows")
+    # Determine if the size is a percentage too small for the volumes; check_lvm_size reports the other sizes
+    if percent and guided < volumes:
+        failures.append(f"lvm: partman-auto-lvm/guided_size is {size}, which is {guided:.0f} MB on the header's {header.group(2)} GiB disk, but the recipe's logical volumes need {volumes} MB, so the installer would stop at a question it never shows")
+
+
 def check_disk(preseed, failures):
     """Partitioning names exactly one disk, the boot loader agrees, and a disk guard protects the others."""
+    # Determine if the file is a lab file
+    if is_lab(preseed):
+        unknown = sorted(question for question in preseed.settings if question.startswith("partman") and question not in UNDONE and question not in HARMLESS_PARTMAN)
+        # Determine if it has a partman answer nobody has looked at
+        if unknown:
+            failures.append(f"disk: {', '.join(unknown)} may let partitioning run unasked after a refused install; have the guard take it back and add it to UNDONE, or to HARMLESS_PARTMAN, in Tests/Linux/Debian/pscheck.py")
+        # Determine if it has an early_command, which could replace the guard or change what it stands on
+        if preseed.get("preseed/early_command") is not None:
+            failures.append("disk: a lab file must have no preseed/early_command, which could replace the guard in partman/early_command where the checks can't see it")
     # Determine if no automatic partitioning is set up
     if not preseed.get("partman-auto/method"):
         failures.append("disk: partman-auto/method is not set, so the checks can't confirm which disk is partitioned")
@@ -1134,11 +1248,10 @@ def check_disk(preseed, failures):
         # Determine if the setting runs debconf-set or debconf-set-selections and names a disk setting, in any form or quoting
         if re.search(r"debconf-set", text) and re.search(r"partman-auto/disk|grub-installer/bootdev", text):
             failures.append(f"disk: {question} runs debconf-set or debconf-set-selections and names partman-auto/disk or grub-installer/bootdev, so it may change the target disk where the checks can't see it")
-    field = preseed.header_field("OS disk") or ""
-    match = re.match(r"^(/dev/[a-z]+),\s+at least\s+(\d+)\s+GiB\b", field)
+    match = minimum_disk(preseed)
     # Determine if the header doesn't give the disk and its minimum size
     if not match:
-        failures.append(f"disk: header 'OS disk' is '{field}', expected '<disk>, at least N GiB'")
+        failures.append(f"disk: header 'OS disk' is '{preseed.header_field('OS disk') or ''}', expected '<disk>, at least N GiB'")
         return
     # Determine if the header names another disk
     if match.group(1) != disk:
@@ -1155,7 +1268,7 @@ def check_disk(preseed, failures):
     if problems:
         # Iterate over the problems; don't run a guard that could reach past the test's PATH
         for problem in problems:
-            failures.append(f"disk: the guard in partman/early_command {problem}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}, by name")
+            failures.append(f"disk: the guard in partman/early_command {problem}; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}, by name")
         return
     check_guard(guard, name, int(match.group(2)), is_lab(preseed), failures)
 
@@ -1319,8 +1432,30 @@ def link_tools(tools, bin_dir):
             os.symlink(path, os.path.join(bin_dir, tool))
 
 
-def run_guard(guard, machine):
-    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited; what it showed on console 9; commands not found).
+def write_wait_stubs(bin_dir, state, sleep_fails):
+    """Write the sleep stub (and, if sleep_fails, a tail stub) that show whether the guard waits.
+
+    Normally, sleep succeeds at once WAIT_ROUNDS times, so a wait that ends
+    after one or a few good sleeps is seen to end; the next sleep makes the file
+    "waited" and kills the guard, which would otherwise wait for good. If
+    sleep_fails, it fails at once instead, as if it had been stopped, and so does
+    the first "tail -f"; only the second one makes "waited" and kills the guard.
+    A guard that then calls sleep 20 times spins, and is killed with no "waited".
+    """
+    held = ": > '%s/waited'; kill -KILL \"$PPID\"" % state
+    # Determine if sleep should fail
+    if sleep_fails:
+        write_stub(os.path.join(bin_dir, "sleep"), "#!/bin/sh\necho >> '%s/sleeps'\ntest \"$(wc -l < '%s/sleeps')\" -lt 20 || "
+                   "kill -KILL \"$PPID\"\nexit 1\n" % (state, state))
+        write_stub(os.path.join(bin_dir, "tail"), "#!/bin/sh\ntest \"$1\" = -f || exit 1\necho >> '%s/tails'\n"
+                   "test \"$(wc -l < '%s/tails')\" -lt 2 || { %s; }\nexit 1\n" % (state, state, held))
+    else:
+        write_stub(os.path.join(bin_dir, "sleep"), "#!/bin/sh\necho >> '%s/sleeps'\ntest \"$(wc -l < '%s/sleeps')\" -le %d || "
+                   "{ %s; }\nexit 0\n" % (state, state, WAIT_ROUNDS, held))
+
+
+def run_guard(guard, machine, sleep_fails=False):
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set).
 
     machine is a dictionary: disks (each disk's size in sectors, or None for
     a missing one), vendor and product (the SMBIOS strings; None for none),
@@ -1335,12 +1470,14 @@ def run_guard(guard, machine):
     risk, because the guards are our own; review guards for such forms.
 
     The guard runs under /bin/sh with an empty environment except a PATH of
-    stubs (sleep, logger) and links to GUARD_TOOLS, in a new session that is
+    stubs (sleep, logger, debconf-set) and links to GUARD_TOOLS, in a new session that is
     killed after GUARD_TIMEOUT seconds. When the checks run as root, it runs
     as the user nobody instead. Where unshare works, it also runs in new
     network, IPC and UTS namespaces, so it has no network. Commands the shell
     reports as "not found" are returned even if the guard hides their exit
-    127 (for example with "|| true").
+    127 (for example with "|| true"). The sleep stub, or with sleep_fails the
+    tail stub, kills a guard that waits (see write_wait_stubs); with
+    sleep_fails, debconf-set fails too.
     """
     with tempfile.TemporaryDirectory() as work:
         fakes = {f"sys/block/{disk}/size": size for disk, size in machine["disks"].items()}
@@ -1364,13 +1501,14 @@ def run_guard(guard, machine):
         state = os.path.join(work, "state")
         os.makedirs(bin_dir)
         os.makedirs(state)
-        marker = os.path.join(state, "waited")
+        answers_file = os.path.join(state, "answers")
         console = os.path.join(state, "tty9")
-        # Stub sleep: record that the guard waited, and fail so its wait loop ends
-        write_stub(os.path.join(bin_dir, "sleep"), f"#!/bin/sh\n: > '{marker}'\nexit 1\n")
+        write_wait_stubs(bin_dir, state, sleep_fails)
+        # Stub debconf-set: record the answer
+        write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails)}\n")
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
-        link_tools(GUARD_TOOLS, bin_dir)
+        link_tools([tool for tool in GUARD_TOOLS if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
         command = guard
         # Iterate over the paths the guard uses; point each at its fake
         for path, fake in ((r"/sys(?=/)", os.path.join(work, "sys")), (r"/proc/cmdline\b", os.path.join(work, "cmdline")),
@@ -1387,7 +1525,12 @@ def run_guard(guard, machine):
         if os.path.exists(console):
             with open(console, encoding="utf-8", errors="replace") as handle:
                 shown = handle.read()
-        return code, os.path.exists(marker), shown, missing
+        answers = {}
+        # Determine if the guard set any answers
+        if os.path.exists(answers_file):
+            with open(answers_file, encoding="utf-8", errors="replace") as handle:
+                answers = dict(line.rstrip("\n").split("=", 1) for line in handle)
+        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, answers
 
 
 def check_guard(guard, name, gib, lab, failures):
@@ -1404,43 +1547,50 @@ def check_guard(guard, name, gib, lab, failures):
     good = {"disks": {name: minimum}, "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 --- quiet", "keys": None}
     keyed = "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 ozo.rootkey=1 --- quiet"
-    # Build the cases: (description, what differs from a good machine, should stop)
+    # The reason line each of a lab file's refusals must show, by kind
+    reasons = {"computer": "This computer isn't a Hyper-V virtual machine.",
+               "disk": f"The first disk ({name}) is missing or smaller than {gib} GiB.",
+               "missing": "This ISO should hold an SSH public key, but it's missing."}
+    # Build the cases: (description, what differs from a good machine, the kind of refusal, or None if it should pass)
     cases = [
-        (f"a missing /dev/{name}", {"disks": {name: None}}, True),
-        (f"a 10 GiB /dev/{name}", {"disks": {name: small}}, True),
-        (f"a /dev/{name} one sector under {gib} GiB", {"disks": {name: minimum - 1}}, True),
-        (f"a {gib} GiB /dev/{name}", {}, False)]
+        (f"a missing /dev/{name}", {"disks": {name: None}}, "disk"),
+        (f"a 10 GiB /dev/{name}", {"disks": {name: small}}, "disk"),
+        (f"a /dev/{name} one sector under {gib} GiB", {"disks": {name: minimum - 1}}, "disk"),
+        (f"a {gib} GiB /dev/{name}", {}, None)]
     # Iterate over the other disks whose size the guard reads
     for other in sorted(set(re.findall(r"/sys/block/([a-z]+)/size", guard)) - {name}):
-        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", {"disks": {name: minimum, other: minimum}}, True))
-        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", {"disks": {name: minimum, other: small}}, False))
+        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", {"disks": {name: minimum, other: minimum}}, "disk"))
+        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", {"disks": {name: minimum, other: small}}, None))
     # Determine if the file is a lab file
     if lab:
         qemu = {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}
         cases += [
-            ("a QEMU computer", qemu, True),
-            ("a QEMU computer with ozo.guard=any-vm on the boot line", {**qemu, "cmdline": "ozo.guard=any-vm"}, True),
-            ("a Microsoft computer that isn't a virtual machine", {"product": "Surface Pro 9"}, True),
-            ("a product name that only starts with 'Virtual Machine'", {"product": "Virtual Machine 2"}, True),
-            ("another vendor's 'Virtual Machine'", {"vendor": "Example Corporation"}, True),
-            ("a computer with no SMBIOS strings", {"vendor": None, "product": None}, True),
-            ("ozo.rootkey=1 and no key file", {"cmdline": keyed}, True),
-            ("ozo.rootkey=1 and an empty key file", {"cmdline": keyed, "keys": ""}, True),
-            ("ozo.rootkey=1 and a key", {"cmdline": keyed, "keys": GOOD_KEY}, False),
-            ("a key without ozo.rootkey=1", {"keys": GOOD_KEY}, False),
-            ("ozo.rootkey=10 and no key file", {"cmdline": "ozo.rootkey=10"}, False)]
+            ("a QEMU computer", qemu, "computer"),
+            ("a QEMU computer with ozo.guard=any-vm on the boot line", {**qemu, "cmdline": "ozo.guard=any-vm"}, "computer"),
+            ("a Microsoft computer that isn't a virtual machine", {"product": "Surface Pro 9"}, "computer"),
+            ("a product name that only starts with 'Virtual Machine'", {"product": "Virtual Machine 2"}, "computer"),
+            ("another vendor's 'Virtual Machine'", {"vendor": "Example Corporation"}, "computer"),
+            ("a vendor name that only starts with 'Microsoft Corporation'", {"vendor": "Microsoft Corporation Ltd"}, "computer"),
+            ("a product name that only ends with 'Virtual Machine'", {"product": "Example Virtual Machine"}, "computer"),
+            ("a computer with no SMBIOS strings", {"vendor": None, "product": None}, "computer"),
+            ("ozo.rootkey=1 and no key file", {"cmdline": keyed}, "missing"),
+            ("ozo.rootkey=1 and an empty key file", {"cmdline": keyed, "keys": ""}, "missing"),
+            ("ozo.rootkey=1 and a key", {"cmdline": keyed, "keys": GOOD_KEY}, None),
+            ("a key without ozo.rootkey=1", {"keys": GOOD_KEY}, None),
+            ("ozo.rootkey=10 and no key file", {"cmdline": "ozo.rootkey=10"}, None)]
     # Iterate over the cases
-    for description, changes, should_stop in cases:
-        code, waited, shown, missing = run_guard(guard, {**good, **changes})
+    for description, changes, kind in cases:
+        should_stop = kind is not None
+        code, waited, shown, missing, answers = run_guard(guard, {**good, **changes})
         # Determine if the shell reported a command it couldn't find, whatever the exit code
         if missing and code != 127:
-            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide ('{', '.join(missing)}') for {description}, and hides its exit 127; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
+            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide ('{', '.join(missing)}') for {description}, and hides its exit 127; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
         # Determine if the guard didn't finish
         if code is None:
             failures.append(f"disk: the guard in partman/early_command didn't finish within {GUARD_TIMEOUT} s for {description}; it must wait with sleep (which the test replaces), not a busy loop or another blocking command")
         # ElseIf determine if the guard used a command the test doesn't provide
         elif code == 127:
-            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for {description}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
+            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for {description}; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
         # ElseIf determine if the guard should have stopped but didn't
         elif should_stop and (code == 0 or not waited):
             failures.append(f"disk: the guard in partman/early_command doesn't stop for {description} (exit {code}, waited: {waited})")
@@ -1454,20 +1604,41 @@ def check_guard(guard, name, gib, lab, failures):
                 # Determine if it didn't show it
                 if text not in shown:
                     failures.append(f"disk: the guard in partman/early_command doesn't show {text!r} on console 9 for {description}")
+            given = [found for found, reason in reasons.items() if reason in shown]
+            # Determine if it gives the wrong reason, none, or more than one
+            if given != [kind]:
+                failures.append(f"disk: the guard in partman/early_command must show the reason {reasons[kind]!r} for {description}, but shows {' and '.join(repr(reasons[found]) for found in given) or 'no known reason'}")
             # Determine if it offers to try again for anything but the disk, or not for the disk
             if ("or try again" in shown) != ("disks" in changes):
                 failures.append(f"disk: the guard in partman/early_command must say 'or try again' for a wrong disk and nothing else, but gets it wrong for {description}")
+        # Determine if a lab file's guard waited
+        if lab and should_stop and waited:
+            wrong = [question for question, value in UNDONE.items() if answers.get(question) != value]
+            # Determine if it left an answer that lets partitioning run unasked
+            if wrong:
+                failures.append(f"disk: the guard in partman/early_command doesn't take back {', '.join(wrong)} with debconf-set before it waits for {description}")
         # Determine if the guard showed something without stopping
         if not should_stop and shown:
             failures.append(f"disk: the guard in partman/early_command shows a message for {description}, which it lets through")
+        # Determine if the guard changed an answer without stopping
+        if not should_stop and answers:
+            failures.append(f"disk: the guard in partman/early_command changes {', '.join(answers)} for {description}, which it lets through")
+    # Determine if the file is a lab file
+    if lab:
+        # Run the guard once more, on a machine it refuses, with a sleep and a debconf-set that fail
+        code, waited, _shown, _missing, _answers = run_guard(guard, {**good, "disks": {name: None}}, sleep_fails=True)
+        # Determine if the guard stopped waiting, or went round its loop without stopping
+        if not waited:
+            failures.append(f"disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit {code}); use 'while :; do sleep 3600 || tail -f /dev/null; done'")
 
 
 def run_key_block(block, keys, existing):
-    """Run late_command's key block on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode).
+    """Run late_command's key block on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its log or None).
 
     keys is the ISO's key file and existing is root's authorized_keys
-    before the block runs; None for none. Sandboxed as in run_guard, with a
-    chroot stub that just runs the command after the folder.
+    before the block runs; None for none. Sandboxed as in run_guard. As in
+    the installer, ssh-keygen isn't on the PATH: only the chroot stub finds
+    it, and only for the fake /target.
     """
     with tempfile.TemporaryDirectory() as work:
         bin_dir = os.path.join(work, "bin")
@@ -1486,16 +1657,31 @@ def run_key_block(block, keys, existing):
         if keys is not None:
             with open(key_file, "w", encoding="ascii") as handle:
                 handle.write(keys)
-        write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
-        write_stub(os.path.join(bin_dir, "chroot"), '#!/bin/sh\nshift\nexec "$@"\n')
+        target = os.path.join(work, "state", "target")
+        target_bin = os.path.join(work, "target-bin")
+        os.makedirs(target_bin)
+        write_stub(os.path.join(target_bin, "ssh-keygen"), KEYGEN_STUB)
+        write_stub(os.path.join(bin_dir, "chroot"), f"#!/bin/sh\ntest \"$1\" = '{target}' || exit 125\nshift\nPATH='{target_bin}' exec \"$@\"\n")
         link_tools(GUARD_TOOLS + ("chmod", "mkdir"), bin_dir)
-        command = block.replace("/target", os.path.join(work, "state", "target")).replace(KEY_FILE, key_file)
+        command = block.replace("/target", target).replace(KEY_FILE, key_file)
         code = sandboxed("set -e; " + command, work, {"PATH": bin_dir, "LC_ALL": "C"}, os.path.join(work, "stderr"))
+        logged = None
+        log = os.path.join(root, "ozo-root-key.log")
+        # Determine if the block left a log
+        if os.path.exists(log):
+            with open(log, encoding="utf-8", errors="replace") as handle:
+                logged = handle.read()
         # Determine if there's no authorized_keys
         if not os.path.exists(path):
-            return code, None, None, None
+            return code, None, None, None, logged
         with open(path, encoding="ascii", errors="replace") as handle:
-            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777
+            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged
+
+
+def logs_keys(logged, keys):
+    """Return whether a log holds the fingerprint (as the ssh-keygen stub prints it) of each of the keys and nothing else's, or "none" if there are no keys."""
+    wanted = ["SHA256:" + line.split()[1] for line in (keys or "").splitlines()]
+    return re.findall(r"SHA256:\S+", logged) == wanted and ("none" in logged) == (not wanted)
 
 
 def check_lab_key(preseed, failures):
@@ -1546,8 +1732,12 @@ def check_lab_key(preseed, failures):
             ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False),
             ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False),
             ("a damaged key", BAD_KEY, None, None, True),
-            ("a good key and a damaged one", GOOD_KEY + BAD_KEY, None, None, True)):
-        code, found, mode, folder_mode = run_key_block(match.group(0), keys, before)
+            ("a good key and a damaged one", GOOD_KEY + BAD_KEY, None, None, True),
+            ("a damaged key with no newline", JUNK, None, None, True),
+            ("a good key and a damaged one with no newline", GOOD_KEY + JUNK, None, None, True),
+            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False),
+            ("an empty key file", "", None, None, False)):
+        code, found, mode, folder_mode, logged = run_key_block(match.group(0), keys, before)
         # Determine if the block failed or passed wrongly
         if (code != 0) != should_fail:
             failures.append(f"key: with {description}, the key block in preseed/late_command exits {code}")
@@ -1557,6 +1747,9 @@ def check_lab_key(preseed, failures):
         # ElseIf determine if its permissions, or a new folder's, are wrong
         elif found is not None and (mode != 0o600 or (before is None and folder_mode != 0o700)):
             failures.append(f"key: with {description}, authorized_keys is {mode:o} and its folder {folder_mode:o}, expected 600 and 700")
+        # ElseIf determine if it doesn't log each key's fingerprint, or that there's none
+        elif not should_fail and not logs_keys(logged or "", keys):
+            failures.append(f"key: with {description}, /target/root/ozo-root-key.log holds {logged!r}, expected each key's fingerprint, or 'none' for no key")
 
 
 def echo_writes(commands):
@@ -1963,6 +2156,7 @@ def lint(preseed):
     check_network(preseed, failures)
     check_disk(preseed, failures)
     check_lvm_size(preseed, failures)
+    check_layout_fits(preseed, failures)
     check_config_writes(preseed, failures)
     check_ssh(preseed, failures)
     check_lab_key(preseed, failures)

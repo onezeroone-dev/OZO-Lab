@@ -216,6 +216,12 @@ Describe "Machine Path wrappers in the <Role> oobeSystem script" -ForEach $OobeS
             If ($null -eq $Function) { Throw ("The script has no " + $Name + " function.") }
             Return $Function
         }
+        Function Find-TestEnvironmentWrite {
+            # Returns every AST node that names a way to write a persistent environment variable
+            Param ($Ast)
+            # Every member call or reference named SetEnvironmentVariable, static or not, and any string that names it (for a call by reflection or Invoke-Expression), setx or the registry's Session Manager key; a command's name and a bare-word argument are strings too
+            Return @($Ast.FindAll({ Param($Node) ($Node -is [System.Management.Automation.Language.MemberExpressionAst] -and $Node.Member.Extent.Text.Trim('"', "'") -eq "SetEnvironmentVariable") -or (($Node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $Node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and $Node.Value -match "SetEnvironmentVariable|\bsetx\b|Session Manager") }, $true))
+        }
     }
     It "Set-OZOLabMachinePath takes one parameter, Value, and its body is exactly the machine-scope SetEnvironmentVariable call" {
         $Function = Get-TestWrapper -Ast $Ast -Name "Set-OZOLabMachinePath"
@@ -235,13 +241,25 @@ Describe "Machine Path wrappers in the <Role> oobeSystem script" -ForEach $OobeS
         $Statements.Count | Should -Be 1
         $Statements[0].Extent.Text | Should -BeExactly 'Return [Environment]::GetEnvironmentVariable("Path", "Machine")'
     }
-    It "calls SetEnvironmentVariable nowhere but in Set-OZOLabMachinePath" {
+    It "writes persistent environment variables (SetEnvironmentVariable, setx or the Session Manager registry key) nowhere but in Set-OZOLabMachinePath" {
         $Function = Get-TestWrapper -Ast $Ast -Name "Set-OZOLabMachinePath"
-        # Every member call or reference named SetEnvironmentVariable, static or not, and any string that names it (for a call by reflection or Invoke-Expression)
-        $Uses = @($Ast.FindAll({ Param($Node) ($Node -is [System.Management.Automation.Language.MemberExpressionAst] -and $Node.Member.Extent.Text.Trim('"', "'") -eq "SetEnvironmentVariable") -or ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $Node.Value -match "SetEnvironmentVariable") -or ($Node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -and $Node.Value -match "SetEnvironmentVariable") }, $true))
+        $Uses = @(Find-TestEnvironmentWrite -Ast $Ast)
         $Outside = @($Uses | Where-Object { $_.Extent.StartOffset -lt $Function.Extent.StartOffset -or $_.Extent.EndOffset -gt $Function.Extent.EndOffset } | ForEach-Object { "line " + $_.Extent.StartLineNumber + ": " + $_.Extent.Text })
         $Outside | Should -BeNullOrEmpty
         @($Uses | Where-Object { $_ -is [System.Management.Automation.Language.MemberExpressionAst] }).Count | Should -Be 1
+    }
+    It "would find this stray write: <_>" -ForEach @(
+        '[Environment]::SetEnvironmentVariable("Path", "x", "Machine")'
+        'setx Path x /M'
+        '& "C:\Windows\System32\setx.exe" Path x /M'
+        'cmd.exe /c "SETX Path x /M"'
+        'cmd.exe /c "setx Path $Value /M"'
+        'Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" -Name Path -Value x'
+        'reg.exe add "HKLM\SYSTEM\CurrentControlSet\Control\session manager\Environment" /v Path /d x /f'
+        'Set-ItemProperty -Path "$Control\Session Manager\Environment" -Name Path -Value x'
+    ) {
+        # Parsed only, never run
+        @(Find-TestEnvironmentWrite -Ast ([System.Management.Automation.Language.Parser]::ParseInput($_, [Ref]$null, [Ref]$null))) | Should -Not -BeNullOrEmpty
     }
 }
 
@@ -1034,6 +1052,27 @@ Describe "Directory configuration JSON" {
     It "puts users only in groups it defines" {
         $Names = @($Json.ADGroups | ForEach-Object { $_.Name })
         @($Json.ADUsers | ForEach-Object { $User = $_; $User.Groups | Where-Object { $Names -notcontains $_ } | ForEach-Object { $User.SamAccountName + " -> " + $_ } }) | Should -BeNullOrEmpty
+    }
+    It "gives the permissions in <_> only to groups it defines" -ForEach @("ADOUDelegations", "ADGPOPermissions", "ADDFSNRootPermissions", "ADDFSNFolderPermissions", "ADDFSRPermissions") {
+        $Section = $_
+        # ADDFSNFolderPermissions and ADDFSRPermissions are empty today, so for them this proves only that the section exists
+        # Built-in and well-known groups, which the configuration needn't define; the lab uses none, so add one here only on purpose
+        $BuiltIn = @()
+        $Names = @($Json.ADGroups | ForEach-Object { $_.Name }) + $BuiltIn
+        $Json.PSObject.Properties.Name | Should -Contain $Section
+        # Iterate over the section's entries; the GPO permissions name their groups in GroupNames, and the rest in Identities
+        ForEach ($Entry in $Json.$Section) {
+            $Groups = @(If ($Section -eq "ADGPOPermissions") { $Entry.GroupNames } Else { $Entry.Identities })
+            # A misspelled property would leave nothing to check
+            $Groups | Should -Not -BeNullOrEmpty -Because ("'" + $Entry.Description + "' must name a group")
+            @($Groups | Where-Object { $Names -notcontains $_ }) -join "; " | Should -BeNullOrEmpty -Because ("'" + $Entry.Description + "' must name groups in ADGroups")
+        }
+    }
+    It "gives the permissions on the Share namespace's root to All DFS Delegates, and nothing else" {
+        # The test above passes on an empty section, so pin this one's only entry
+        @($Json.ADDFSNRootPermissions).Count | Should -Be 1
+        $Json.ADDFSNRootPermissions[0].DFSNRoots -join ";" | Should -Be "\\contoso.com\Share"
+        $Json.ADDFSNRootPermissions[0].Identities -join ";" | Should -Be "All DFS Delegates"
     }
     It "has unique user and OU names" {
         @($Json.ADUsers | Group-Object -Property SamAccountName | Where-Object { $_.Count -gt 1 }) | Should -BeNullOrEmpty

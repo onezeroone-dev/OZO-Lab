@@ -41,7 +41,8 @@
 #        runuser; no command sets, removes or unlocks a password (chpasswd,
 #        newusers, "passwd --stdin", "passwd -d", "passwd -u",
 #        "usermod -p", "usermod -U", "useradd -p"); and each password
-#        matches its "-again" copy;
+#        matches its "-again" copy; and for lab files only, root's chage
+#        comes straight after "set -e", so no failed step can come first;
 #      - HTTPS for the mirror and every URL;
 #      - the header names no web server to boot from, because the preseed is
 #        built into an ISO; the static address, mask, gateway and name
@@ -60,11 +61,14 @@
 #        only, that guard must also stop on any computer whose SMBIOS
 #        vendor and product name aren't a Hyper-V virtual machine's, and
 #        for ozo.rootkey=1 on the boot line with no SSH public key on the
-#        ISO, and show a message on console 9 whenever it stops; a numeric
+#        ISO; and whenever it stops, show a message on console 9, take back
+#        the answers that let partitioning run unasked, and wait for good,
+#        even if sleep or debconf-set fails; a numeric
 #        partman-auto-lvm/guided_size is at least the total of the
 #        recipe's logical volumes, and one that fills the volume group
 #        ("max", 100% or none) fails when the last volume has a maximum,
-#        because partman would ignore it; no
+#        because partman would ignore it; the recipe's minimum sizes fit
+#        the header's minimum disk, and guided_size its volume group; no
 #        command setting runs debconf-set or debconf-set-selections and
 #        names partman-auto/disk or grub-installer/bootdev;
 #      - nothing touches SSH or APT configuration except the echo writes
