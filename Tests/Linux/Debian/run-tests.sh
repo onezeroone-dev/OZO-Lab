@@ -26,7 +26,7 @@
 #      - the human's requirements, pinned per file name in REQUIREMENTS
 #        (for the lab VM: static 172.16.1.4/255.255.255.0, gateway
 #        172.16.1.1, name server 1.1.1.1, host name ozo-lab-debian13,
-#        /dev/sda), so a change made consistently everywhere still fails;
+#        and no disk name), so a change made consistently everywhere still fails;
 #        a lab file (a file name or header URL starting with
 #        ozo-linux-lab-, or a first header line naming the OZO Linux Lab)
 #        with no entry fails;
@@ -48,13 +48,13 @@
 #        built into an ISO; the static address, mask, gateway and name
 #        servers are valid and agree with the header, and so do
 #        netcfg/get_hostname and a host name forced with netcfg/hostname;
-#      - automatic partitioning is set up, with exactly one target disk,
-#        and the same disk for the boot loader:
+#      - automatic partitioning is set up, and nothing but the guard names
+#        the disk for it or for the boot loader:
 #        - a partman/early_command disk guard that lets a disk of the
 #          header's minimum size through, and stops for a missing disk, a
-#          10 GiB one, and one a sector under that minimum (a guard that
-#          also reads another disk's size must stop when that disk is as
-#          big as the minimum, and not for a 10 GiB one). It's run against
+#          10 GiB one, one a sector under that minimum, and two disks at
+#          SCSI LUN 0. It must choose the disk at LUN 0 whatever its name,
+#          and choose none on a machine it refuses. It's run against
 #          a fake /sys, as nobody when the suite runs as root, with a
 #          minimal PATH, a time limit, and no network where unshare works;
 #          it may run no command by path, or one the shell can't find;
@@ -73,8 +73,8 @@
 #          maximum, because partman would ignore it;
 #        - the recipe's minimum sizes fit the header's minimum disk, and
 #          guided_size fits its volume group;
-#        - no command setting runs debconf-set or debconf-set-selections
-#          and names partman-auto/disk or grub-installer/bootdev;
+#        - no command setting but the guard runs debconf-set or
+#          debconf-set-selections and names partman-auto/disk or grub-installer/bootdev;
 #      - nothing touches SSH or APT configuration except the echo writes
 #        the checks read, "mkdir -p" of sshd_config.d and a chmod (not
 #        group- or world-writable) of a file those writes made; nothing

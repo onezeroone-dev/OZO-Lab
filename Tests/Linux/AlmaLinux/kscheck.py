@@ -62,7 +62,7 @@ LAB_PINS = {
         "gateway": "172.16.1.1",
         "nameserver": "1.1.1.1",
         "hostname": "ozo-lab-alma10",
-        "disk": "sda",
+        "disk": "SCSI LUN 0",
     },
 }
 
@@ -86,6 +86,32 @@ GUARD_TIMEOUT = 10
 
 # Good sleeps the guard must get through before the checks believe it waits for good
 WAIT_ROUNDS = 20
+
+# The file the guard writes and the kickstart includes: the lines that name the OS disk
+DISK_FILE = "/tmp/ozo-disk.cfg"
+
+# The machines' disks the guard must sort out: (description; each disk's SCSI address, name and size in
+# sectors, where 0 means the minimum and -1 one sector less; the kind of refusal, or None if the guard
+# should let it through; and the disk it must choose)
+SMALL = 10 * 1024 * 1024 * 2
+DISK_CASES = (
+    ("a missing first disk", (), "disk", None),
+    ("a 10 GiB first disk", (("0:0:0:0", "sda", SMALL),), "disk", None),
+    ("a first disk one sector under the minimum", (("0:0:0:0", "sda", -1),), "disk", None),
+    ("a first disk whose size can't be read", (("0:0:0:0", "sda", "?"),), "disk", None),
+    ("a first disk of the minimum size", (("0:0:0:0", "sda", 0),), None, "sda"),
+    ("data disks before the first disk", (("0:0:0:1", "sda", SMALL), ("0:0:0:2", "sdb", SMALL), ("0:0:0:0", "sdc", 0)), None, "sdc"),
+    ("big data disks before the first disk", (("0:0:0:1", "sda", 0), ("0:0:0:10", "sdb", 0), ("0:0:0:0", "sdc", 0)), None, "sdc"),
+    ("a first disk named sdaa on another host", (("0:0:0:1", "sda", SMALL), ("12:0:0:0", "sdaa", 0)), None, "sdaa"),
+    ("a DVD drive at LUN 0 of another host", (("0:0:0:0", "sr0", 0), ("1:0:0:1", "sda", SMALL), ("1:0:0:0", "sdb", 0)), None, "sdb"),
+    ("a small first disk and a big data disk named sda", (("0:0:0:1", "sda", 0), ("0:0:0:0", "sdb", SMALL)), "disk", None),
+    ("no first disk but big data disks", (("0:0:0:1", "sda", 0), ("0:0:0:10", "sdb", 0)), "disk", None),
+    ("big disks at LUN 0 of another target or channel", (("0:0:1:0", "sda", 0), ("0:1:0:0", "sdb", 0)), "disk", None),
+    ("a big disk that isn't SCSI", (("none", "vda", 0),), "disk", None),
+    ("only a DVD drive at LUN 0", (("0:0:0:0", "sr0", 0),), "disk", None),
+    ("two first disks", (("0:0:0:0", "sda", 0), ("1:0:0:0", "sdb", 0)), "many", None),
+    ("two first disks, one of them small", (("0:0:0:0", "sda", SMALL), ("1:0:0:0", "sdb", 0)), "many", None),
+)
 
 # The SMBIOS strings (system vendor and product name) of a Hyper-V virtual machine
 HYPERV = ("Microsoft Corporation", "Virtual Machine")
@@ -173,19 +199,24 @@ def read_lines(path):
         return handle.read().splitlines()
 
 
-def parse(version, path):
-    """Parse the kickstart and return its handler.
+def parse(version, path, disk_lines=None):
+    """Parse the kickstart and return its handler; with disk_lines, as if they were in place of "%include DISK_FILE".
 
     Parse errors aren't fatal here, so the checks still run on a file that
     ksvalidator rejects; run-tests.sh reports the ksvalidator failure itself,
     so pykickstart's own warnings are silenced here.
     """
     # Create a parser that collects errors instead of stopping at the first
-    parser = KickstartParser(makeVersion(version), errorsAreFatal=False)
+    parser = KickstartParser(makeVersion(version), errorsAreFatal=False, missingIncludeIsFatal=False)
     # Silence warnings; read and parse the file
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        parser.readKickstart(path)
+        # Determine if the disk lines stand in for the file that %pre writes
+        if disk_lines is None:
+            parser.readKickstart(path)
+        else:
+            parser.readKickstartFromString("\n".join(
+                disk_lines if line.split() == ["%include", DISK_FILE] else line for line in read_lines(path)) + "\n")
     return parser.handler
 
 
@@ -1561,13 +1592,8 @@ def check_lab_network(handler, lines, pins, failures):
                                                ip_option, pins["nameserver"]))
 
 
-def check_lab_disk(handler, lines, pins, failures):
-    """The lab VM installs on the pinned disk only, leaving the data disks alone."""
-    disk = pins["disk"]
-    storage = (header_field(lines, "Storage") or "").split(" ")[0]
-    # Determine if the header names another disk
-    if storage != disk:
-        failures.append("lab: the header's Storage is %r, expected '%s'" % (storage, disk))
+def check_lab_disk(handler, disk, failures):
+    """The lab VM installs on this disk only (the one its guard chose), leaving the data disks alone."""
     # Determine if ignoredisk doesn't limit the install to the disk
     if handler.ignoredisk.onlyuse != [disk]:
         failures.append("lab: ignoredisk --only-use is %r, expected '%s'"
@@ -1576,6 +1602,9 @@ def check_lab_disk(handler, lines, pins, failures):
     if handler.clearpart.drives != [disk]:
         failures.append("lab: clearpart --drives is %r, expected '%s'"
                         % (",".join(handler.clearpart.drives), disk))
+    # Determine if the layout has no partitions
+    if not handler.partition.partitions:
+        failures.append("lab: no part lines in %s" % DISK_FILE)
     # Iterate over the partitions; each must be on the disk
     for part in handler.partition.partitions:
         if part.disk != disk:
@@ -1773,13 +1802,13 @@ def write_wait_stubs(bin_dir, state, sleep_fails):
 
 
 def run_guard(guard, machine, sleep_fails=False):
-    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found).
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; its DISK_FILE, or None).
 
-    machine is a dictionary: name and sectors (the disk and its size; None
-    for no disk), vendor and product (the SMBIOS strings; None for none),
+    machine is a dictionary: disks (each one's SCSI address, name and size
+    in sectors), vendor and product (the SMBIOS strings; None for none),
     cmdline (the boot line) and keys (the ISO's key file; None for none).
-    The guard's literal /sys/, /proc/cmdline, /dev/tty9 and KEY_FILE paths
-    are rewritten to fakes in a temporary folder.
+    The guard's literal /sys/, /proc/cmdline, /dev/tty9, DISK_FILE and KEY_FILE
+    paths are rewritten to fakes in a temporary folder.
 
     The guard runs under /bin/sh with an empty environment except a PATH of
     stubs (sleep, logger and ssh-keygen) and links to GUARD_TOOLS, in a new
@@ -1790,10 +1819,16 @@ def run_guard(guard, machine, sleep_fails=False):
     sleep_fails the tail stub, kills a guard that waits (see write_wait_stubs).
     """
     with tempfile.TemporaryDirectory() as work:
-        fakes = {"sys/block/%s/size" % machine["name"]: machine["sectors"],
-                 "sys/class/dmi/id/sys_vendor": machine["vendor"],
+        fakes = {"sys/class/dmi/id/sys_vendor": machine["vendor"],
                  "sys/class/dmi/id/product_name": machine["product"],
                  "cmdline": machine["cmdline"]}
+        # Iterate over the disks; each has a size under /sys/block and under its SCSI address, as on a real machine
+        for address, name, sectors in machine["disks"]:
+            fakes["sys/block/%s/size" % name] = sectors
+            fakes["sys/bus/scsi/devices/%s/block/%s/size" % (address, name)] = sectors
+        # Iterate over the other entries a real machine has there
+        for name in ("host0", "target0:0:0"):
+            fakes["sys/bus/scsi/devices/%s/uevent" % name] = ""
         # Iterate over the fake files; write each one that should exist
         for path, value in fakes.items():
             # Determine if the file should exist
@@ -1812,6 +1847,7 @@ def run_guard(guard, machine, sleep_fails=False):
         os.makedirs(bin_dir)
         os.makedirs(state)
         console = os.path.join(state, "tty9")
+        disk_file = os.path.join(state, "disk.cfg")
         write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
@@ -1820,7 +1856,7 @@ def run_guard(guard, machine, sleep_fails=False):
         command = guard
         # Iterate over the paths the guard uses; point each at its fake
         for path, fake in ((r"/sys(?=/)", os.path.join(work, "sys")), (r"/proc/cmdline\b", os.path.join(work, "cmdline")),
-                           (r"/dev/tty9\b", console), (re.escape(KEY_FILE) + r"\b", keys)):
+                           (r"/dev/tty9\b", console), (re.escape(DISK_FILE) + r"\b", disk_file), (re.escape(KEY_FILE) + r"\b", keys)):
             command = re.sub(r"(?<![\w./-])" + path, lambda _match, fake=fake: fake, command)
         environment = {"PATH": bin_dir, "HOME": state, "LC_ALL": "C"}
         errors = os.path.join(work, "stderr")
@@ -1834,7 +1870,12 @@ def run_guard(guard, machine, sleep_fails=False):
         if os.path.exists(console):
             with open(console, encoding="utf-8", errors="replace") as handle:
                 shown = handle.read()
-        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing
+        chosen = None
+        # Determine if the guard wrote the lines that name the OS disk
+        if os.path.exists(disk_file):
+            with open(disk_file, encoding="utf-8", errors="replace") as handle:
+                chosen = handle.read()
+        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, chosen
 
 
 def layout_mib(handler):
@@ -1844,7 +1885,12 @@ def layout_mib(handler):
     return parts + volumes
 
 
-def check_lab_guard(handler, lines, scripts, pins, failures):
+def machine_disks(disks, minimum):
+    """Return a DISK_CASES entry's disks with their sizes in sectors (0 and -1 are the minimum and one less)."""
+    return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
+
+
+def check_lab_guard(version, path, lines, scripts, pins, failures):
     """A %pre guard stops the install, with a message, on the wrong machine, disk or ISO, and lets the right ones through (lab VM)."""
     early = [describe(s[0]) for s in scripts if s[0].type in (KS_SCRIPT_PRE, KS_SCRIPT_PREINSTALL)]
     # Determine if a script besides the guard runs before the disks are partitioned
@@ -1853,28 +1899,33 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
                         "another could change a disk before the guard, or after it" % (len(early), ", ".join(early)))
     disk = pins["disk"]
     field = header_field(lines, "OS disk") or ""
-    match = re.match(r"^/dev/([a-z]+),\s+at least\s+(\d+)\s+GiB\b", field)
+    storage = header_field(lines, "Storage") or ""
+    # Determine if the header's Storage names another disk
+    if not storage.startswith(disk + " "):
+        failures.append("lab: the header's Storage is %r, expected '%s ...'" % (storage, disk))
+    match = re.match("^" + re.escape(disk) + r",\s+at least\s+(\d+)\s+GiB\b", field)
     # Determine if the header doesn't give the disk and its minimum size
     if not match:
-        failures.append("lab: the header's OS disk is %r, expected '/dev/%s, at least N GiB'" % (field, disk))
+        failures.append("lab: the header's OS disk is %r, expected '%s, at least N GiB'" % (field, disk))
         return
-    # Determine if the header names another disk
-    if match.group(1) != disk:
-        failures.append("lab: the header's OS disk is /dev/%s, expected /dev/%s" % (match.group(1), disk))
-        return
-    gib = int(match.group(2))
-    needed = layout_mib(handler)
-    # Determine if the minimum is smaller than the layout
-    if gib * 1024 < needed:
-        failures.append("lab: the header's OS disk minimum is %d GiB (%d MiB), but the layout needs %d MiB"
-                        % (gib, gib * 1024, needed))
+    gib = int(match.group(1))
+    handler = parse(version, path)
+    # Determine if the kickstart names a disk itself; its name differs from one start to the next
+    if (handler.ignoredisk.onlyuse or handler.ignoredisk.ignoredisk or handler.clearpart.drives or handler.clearpart.type is not None
+            or handler.bootloader.bootDrive or handler.partition.partitions or handler.autopart.autopart):
+        failures.append("lab: the ignoredisk, clearpart and part lines (and any --boot-drive) must come only from %s, which the guard "
+                        "writes, because a disk's name differs from one start to the next" % DISK_FILE)
     guards = [s for s in scripts if s[0].type == KS_SCRIPT_PRE
-              and "/sys/block/%s/size" % disk in script_text(s[0])]
-    # Determine if no %pre reads the disk's size
+              and "/sys/bus/scsi/devices/" in script_text(s[0]) and DISK_FILE in script_text(s[0])]
+    # Determine if no %pre finds the disk by its SCSI address
     if not guards:
-        failures.append("lab: no %%pre checks /sys/block/%s/size, so nothing stops the install if %s "
-                        "is the wrong disk" % (disk, disk))
+        failures.append("lab: no %%pre finds the OS disk in /sys/bus/scsi/devices/ and writes %s, so nothing stops the "
+                        "install on the wrong disk" % DISK_FILE)
         return
+    includes = sum(line.split() == ["%include", DISK_FILE] for line in lines)
+    # Determine if the kickstart doesn't include the file exactly once
+    if includes != 1:
+        failures.append("lab: %d '%%include %s' lines, expected 1" % (includes, DISK_FILE))
     script = guards[0][0]
     # Determine if a failed guard wouldn't stop the install
     if not script.errorOnFail:
@@ -1893,20 +1944,18 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
                             "shell's built-ins and %s, by name" % (describe(script), problem, ", ".join(GUARD_TOOLS)))
         return
     minimum = gib * 1024 * 1024 * 2
-    good = {"name": disk, "sectors": minimum, "vendor": HYPERV[0], "product": HYPERV[1],
+    good = {"disks": machine_disks((("0:0:0:0", "sda", 0),), minimum), "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/images/pxeboot/vmlinuz quiet", "keys": None}
     keyed = "BOOT_IMAGE=/images/pxeboot/vmlinuz ozo.rootkey=1 quiet"
     # The reason line each refusal must show, by kind
     reasons = {"computer": "This computer isn't a Hyper-V virtual machine.",
                "disk": "The first disk (%s) is missing or smaller than %d GiB." % (disk, gib),
+               "many": "More than one disk is a first disk (%s)." % disk,
                "missing": "This ISO should hold an SSH public key, but it's missing.",
                "damaged": "This ISO's SSH public key is damaged."}
     # Iterate over the cases: (description, what differs from a good machine, the kind of refusal, or None if it should pass)
     for description, changes, kind in (
-            ("a missing %s" % disk, {"sectors": None}, "disk"),
-            ("a 10 GiB %s" % disk, {"sectors": 10 * 1024 * 1024 * 2}, "disk"),
-            ("a %s one sector under %d GiB" % (disk, gib), {"sectors": minimum - 1}, "disk"),
-            ("a %d GiB %s" % (gib, disk), {}, None),
+            *((text, {"disks": machine_disks(disks, minimum)}, refusal) for text, disks, refusal, _disk in DISK_CASES),
             ("a QEMU computer", {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}, "computer"),
             ("a QEMU computer with ozo.guard=any-vm on the boot line",
              {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)", "cmdline": "ozo.guard=any-vm"}, "computer"),
@@ -1933,7 +1982,7 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
         should_stop = kind is not None
         machine = dict(good)
         machine.update(changes)
-        code, waited, shown, missing = run_guard(guard, machine)
+        code, waited, shown, missing, chosen = run_guard(guard, machine)
         # Determine if the shell reported a command it couldn't find, whatever the exit code
         if missing and code != 127:
             failures.append("lab: the disk guard uses a command the test doesn't provide ('%s') for %s, and "
@@ -1942,6 +1991,8 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
         if code is None:
             failures.append("lab: the disk guard didn't finish within %d s for %s; it must wait with sleep (which "
                             "the test replaces), not a busy loop or another blocking command" % (GUARD_TIMEOUT, description))
+            # Every other case would wait as long
+            return
         elif code == 127:
             failures.append("lab: the disk guard uses a command the test doesn't provide (exit 127) for %s; "
                             "it may use only sleep, logger, ssh-keygen, the shell's built-ins and %s"
@@ -1964,21 +2015,35 @@ def check_lab_guard(handler, lines, scripts, pins, failures):
                 failures.append("lab: the disk guard must show the reason %r for %s, but shows %s"
                                 % (reasons[kind], description, " and ".join(repr(reasons[name]) for name in given) or "no known reason"))
             # Determine if it offers to try again for anything but the disk, or not for the disk
-            if ("or try again" in shown) != ("sectors" in changes):
+            if ("or try again" in shown) != (kind == "disk"):
                 failures.append("lab: the disk guard must say 'or try again' for a wrong disk and nothing else, "
                                 "but gets it wrong for %s" % description)
+        # Determine if it named a disk on a machine it refuses
+        if should_stop and chosen is not None:
+            failures.append("lab: the disk guard writes %s for %s, which it must refuse" % (DISK_FILE, description))
+        # Determine if it should have chosen a disk
+        if not should_stop and code == 0:
+            expected = dict((text, name) for text, _disks, _refusal, name in DISK_CASES).get(description, "sda")
+            found = []
+            check_lab_disk(parse(version, path, chosen or ""), expected, found)
+            failures.extend("%s (for %s)" % (failure, description) for failure in found)
+            needed = layout_mib(parse(version, path, chosen or ""))
+            # Determine if the minimum is smaller than the layout
+            if gib * 1024 < needed and description == "a first disk of the minimum size":
+                failures.append("lab: the header's OS disk minimum is %d GiB (%d MiB), but the layout needs %d MiB"
+                                % (gib, gib * 1024, needed))
         # Determine if it showed something without stopping
         if not should_stop and shown:
             failures.append("lab: the disk guard shows a message for %s, which it lets through" % description)
     # Run the guard once more, on a machine it refuses, with a sleep that fails
-    code, waited, _shown, _missing = run_guard(guard, dict(good, sectors=None), sleep_fails=True)
+    code, waited = run_guard(guard, dict(good, disks=[]), sleep_fails=True)[:2]
     # Determine if the guard stopped waiting, or went round its loop without stopping
     if not waited:
         failures.append("lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit %s); use "
                         "'while :; do sleep 3600 || tail -f /dev/null; done'" % code)
     # Run the guard again with a wait that ends at once; it must still fail, so the install stops
     ended, loops = re.subn(r"\bwhile (?::|true);", "while false;", guard)
-    code = run_guard(ended, dict(good, sectors=None))[0] if loops else 0
+    code = run_guard(ended, dict(good, disks=[]))[0] if loops else 0
     # Determine if the guard has no such loop, or lets the install carry on
     if not code:
         failures.append("lab: the disk guard must end with 'exit 1' after its 'while :;' loop, so that the install stops "
@@ -2260,8 +2325,7 @@ def cmd_lint(version, path):
                             "for it to LAB_PINS in Tests/Linux/AlmaLinux/kscheck.py" % os.path.basename(path))
         else:
             check_lab_network(handler, lines, pins, failures)
-            check_lab_disk(handler, lines, pins, failures)
-            check_lab_guard(handler, lines, scripts, pins, failures)
+            check_lab_guard(version, path, lines, scripts, pins, failures)
             check_lab_key(scripts, path, failures)
             check_lab_order(posts, failures)
         # Iterate over the script sections; the SSH and update checks read only bash and sh

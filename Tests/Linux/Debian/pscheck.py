@@ -75,8 +75,6 @@ REQUIREMENTS = {
         "netcfg/get_nameservers": "1.1.1.1",
         "netcfg/get_hostname": "ozo-lab-debian13",
         "netcfg/hostname": "ozo-lab-debian13",
-        "partman-auto/disk": "/dev/sda",
-        "grub-installer/bootdev": "/dev/sda",
     },
 }
 
@@ -159,7 +157,32 @@ HARMLESS_PARTMAN = (
 )
 
 # Tools the disk guard may use besides sleep, logger, debconf-set and the shell's built-ins
-GUARD_TOOLS = ("awk", "cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
+DISK_QUESTIONS = ("partman-auto/disk", "grub-installer/bootdev")
+
+# The machines' disks the guard must sort out: (description; each disk's SCSI address, name and size in
+# sectors, where 0 means the minimum and -1 one sector less; the kind of refusal, or None if the guard
+# should let it through; and the disk it must choose)
+SMALL = 10 * 1024 * 1024 * 2
+DISK_CASES = (
+    ("a missing first disk", (), "disk", None),
+    ("a 10 GiB first disk", (("0:0:0:0", "sda", SMALL),), "disk", None),
+    ("a first disk one sector under the minimum", (("0:0:0:0", "sda", -1),), "disk", None),
+    ("a first disk whose size can't be read", (("0:0:0:0", "sda", "?"),), "disk", None),
+    ("a first disk of the minimum size", (("0:0:0:0", "sda", 0),), None, "sda"),
+    ("data disks before the first disk", (("0:0:0:1", "sda", SMALL), ("0:0:0:2", "sdb", SMALL), ("0:0:0:0", "sdc", 0)), None, "sdc"),
+    ("big data disks before the first disk", (("0:0:0:1", "sda", 0), ("0:0:0:10", "sdb", 0), ("0:0:0:0", "sdc", 0)), None, "sdc"),
+    ("a first disk named sdaa on another host", (("0:0:0:1", "sda", SMALL), ("12:0:0:0", "sdaa", 0)), None, "sdaa"),
+    ("a DVD drive at LUN 0 of another host", (("0:0:0:0", "sr0", 0), ("1:0:0:1", "sda", SMALL), ("1:0:0:0", "sdb", 0)), None, "sdb"),
+    ("a small first disk and a big data disk named sda", (("0:0:0:1", "sda", 0), ("0:0:0:0", "sdb", SMALL)), "disk", None),
+    ("no first disk but big data disks", (("0:0:0:1", "sda", 0), ("0:0:0:10", "sdb", 0)), "disk", None),
+    ("big disks at LUN 0 of another target or channel", (("0:0:1:0", "sda", 0), ("0:1:0:0", "sdb", 0)), "disk", None),
+    ("a big disk that isn't SCSI", (("none", "vda", 0),), "disk", None),
+    ("only a DVD drive at LUN 0", (("0:0:0:0", "sr0", 0),), "disk", None),
+    ("two first disks", (("0:0:0:0", "sda", 0), ("1:0:0:0", "sdb", 0)), "many", None),
+    ("two first disks, one of them small", (("0:0:0:0", "sda", SMALL), ("1:0:0:0", "sdb", 0)), "many", None),
+)
+
+GUARD_TOOLS = ("awk", "cat", "cut", "expr", "grep", "head", "ls", "sed", "tail", "tr", "wc")
 GUARD_TIMEOUT = 10
 
 # Good sleeps the guard must get through before the checks believe it waits for good
@@ -1155,8 +1178,8 @@ def check_lvm_size(preseed, failures):
 
 
 def minimum_disk(preseed):
-    """Return the match for the header's OS disk, "<disk>, at least N GiB" (group 1 the disk, group 2 N), or None."""
-    return re.match(r"^(/dev/[a-z]+),\s+at least\s+(\d+)\s+GiB\b", preseed.header_field("OS disk") or "")
+    """Return the match for the header's OS disk, "SCSI LUN 0, at least N GiB" (group 2 is N), or None."""
+    return re.match(r"^(SCSI LUN 0),\s+at least\s+(\d+)\s+GiB\b", preseed.header_field("OS disk") or "")
 
 
 def check_layout_fits(preseed, failures):
@@ -1220,7 +1243,7 @@ def check_layout_fits(preseed, failures):
 
 
 def check_disk(preseed, failures):
-    """Partitioning names exactly one disk, the boot loader agrees, and a disk guard protects the others."""
+    """A guard names the OS disk for partitioning and the boot loader, and protects the others; nothing else names a disk."""
     # Determine if the file is a lab file
     if is_lab(preseed):
         unknown = sorted(question for question in preseed.settings if question.startswith("partman") and question not in UNDONE and question not in HARMLESS_PARTMAN)
@@ -1234,16 +1257,15 @@ def check_disk(preseed, failures):
     if not preseed.get("partman-auto/method"):
         failures.append("disk: partman-auto/method is not set, so the checks can't confirm which disk is partitioned")
         return
-    disk = preseed.get("partman-auto/disk", "")
-    # Determine if the disk isn't exactly one /dev/ path
-    if len(disk.split()) != 1 or not re.match(r"^/dev/[a-z]+$", disk):
-        failures.append(f"disk: partman-auto/disk is '{disk}', expected exactly one disk such as /dev/sda")
-        return
-    # Determine if the boot loader goes to another disk
-    if preseed.get("grub-installer/bootdev") != disk:
-        failures.append(f"disk: grub-installer/bootdev is '{preseed.get('grub-installer/bootdev')}' but partman-auto/disk is '{disk}'")
-    # Iterate over the command settings; none may change the target disk at run time
+    # Iterate over the settings that name a disk; a disk's name differs from one start to the next, so only the guard may set them
+    for question in DISK_QUESTIONS:
+        if preseed.get(question) is not None:
+            failures.append(f"disk: {question} is '{preseed.get(question)}', expected no such setting; a disk's name differs from one start to the next, so only the guard may set it")
+    # Iterate over the command settings besides the guard, whose choice is tested below; none may change the target disk at run time
     for question in COMMAND_SETTINGS:
+        # Determine if it's the guard
+        if question == "partman/early_command":
+            continue
         text = preseed.get(question, "")
         # Determine if the setting runs debconf-set or debconf-set-selections and names a disk setting, in any form or quoting
         if re.search(r"debconf-set", text) and re.search(r"partman-auto/disk|grub-installer/bootdev", text):
@@ -1251,17 +1273,12 @@ def check_disk(preseed, failures):
     match = minimum_disk(preseed)
     # Determine if the header doesn't give the disk and its minimum size
     if not match:
-        failures.append(f"disk: header 'OS disk' is '{preseed.header_field('OS disk') or ''}', expected '<disk>, at least N GiB'")
-        return
-    # Determine if the header names another disk
-    if match.group(1) != disk:
-        failures.append(f"disk: header OS disk is {match.group(1)} but partman-auto/disk is {disk}")
+        failures.append(f"disk: header 'OS disk' is '{preseed.header_field('OS disk') or ''}', expected 'SCSI LUN 0, at least N GiB'")
         return
     guard = preseed.get("partman/early_command", "")
-    name = disk[len("/dev/"):]
-    # Determine if there's no guard reading the disk's size
-    if f"/sys/block/{name}/size" not in guard:
-        failures.append(f"disk: partman/early_command doesn't check /sys/block/{name}/size, so nothing stops the install if {disk} is the wrong disk")
+    # Determine if there's no guard that finds the disk by its SCSI address
+    if "/sys/bus/scsi/devices" not in guard:
+        failures.append("disk: partman/early_command doesn't look in /sys/bus/scsi/devices for the OS disk, so nothing stops the install on the wrong disk")
         return
     problems = guard_command_problems(guard)
     # Determine if the guard runs commands by path, or ones worked out at run time
@@ -1270,7 +1287,7 @@ def check_disk(preseed, failures):
         for problem in problems:
             failures.append(f"disk: the guard in partman/early_command {problem}; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}, by name")
         return
-    check_guard(guard, name, int(match.group(2)), is_lab(preseed), failures)
+    check_guard(guard, int(match.group(2)), is_lab(preseed), failures)
 
 
 def guard_command_problems(guard):
@@ -1454,11 +1471,16 @@ def write_wait_stubs(bin_dir, state, sleep_fails):
                    "{ %s; }\nexit 0\n" % (state, state, WAIT_ROUNDS, held))
 
 
-def run_guard(guard, machine, sleep_fails=False):
+def machine_disks(disks, minimum):
+    """Return a DISK_CASES entry's disks with their sizes in sectors (0 and -1 are the minimum and one less)."""
+    return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
+
+
+def run_guard(guard, machine, sleep_fails=False, set_fails=False):
     """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set).
 
-    machine is a dictionary: disks (each disk's size in sectors, or None for
-    a missing one), vendor and product (the SMBIOS strings; None for none),
+    machine is a dictionary: disks (each one's SCSI address, name and size in
+    sectors), vendor and product (the SMBIOS strings; None for none),
     cmdline (the boot line) and keys (the ISO's key file; None for none).
     Literal absolute /sys/ paths, /proc/cmdline, /dev/tty9 and KEY_FILE are
     rewritten to fakes in a temporary folder; guard_command_problems refuses
@@ -1477,13 +1499,19 @@ def run_guard(guard, machine, sleep_fails=False):
     reports as "not found" are returned even if the guard hides their exit
     127 (for example with "|| true"). The sleep stub, or with sleep_fails the
     tail stub, kills a guard that waits (see write_wait_stubs); with
-    sleep_fails, debconf-set fails too.
+    sleep_fails or set_fails, debconf-set fails too.
     """
     with tempfile.TemporaryDirectory() as work:
-        fakes = {f"sys/block/{disk}/size": size for disk, size in machine["disks"].items()}
-        fakes["sys/class/dmi/id/sys_vendor"] = machine["vendor"]
-        fakes["sys/class/dmi/id/product_name"] = machine["product"]
-        fakes["cmdline"] = machine["cmdline"]
+        fakes = {"sys/class/dmi/id/sys_vendor": machine["vendor"],
+                 "sys/class/dmi/id/product_name": machine["product"],
+                 "cmdline": machine["cmdline"]}
+        # Iterate over the disks; each has a size under /sys/block and under its SCSI address, as on a real machine
+        for address, name, sectors in machine["disks"]:
+            fakes[f"sys/block/{name}/size"] = sectors
+            fakes[f"sys/bus/scsi/devices/{address}/block/{name}/size"] = sectors
+        # Iterate over the other entries a real machine has there
+        for name in ("host0", "target0:0:0"):
+            fakes[f"sys/bus/scsi/devices/{name}/uevent"] = ""
         # Iterate over the fake files; write each one that should exist
         for path, value in fakes.items():
             # Determine if the file should exist
@@ -1505,7 +1533,7 @@ def run_guard(guard, machine, sleep_fails=False):
         console = os.path.join(state, "tty9")
         write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub debconf-set: record the answer
-        write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails)}\n")
+        write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails or set_fails)}\n")
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
         link_tools([tool for tool in GUARD_TOOLS if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
@@ -1533,34 +1561,23 @@ def run_guard(guard, machine, sleep_fails=False):
         return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, answers
 
 
-def check_guard(guard, name, gib, lab, failures):
-    """The guard stops for a missing or too-small disk and lets a big enough one through.
+def check_guard(guard, gib, lab, failures):
+    """The guard chooses the one disk at SCSI LUN 0, whatever its name, and stops if there's none, more than one, or too small a one.
 
-    A guard that also reads another disk's size (for example to check that
-    two RAID-1 drives aren't visible on their own) must also stop
-    when that disk is as big as the minimum, and let a 10 GiB one through.
     A lab file's guard must also stop on a computer that isn't a Hyper-V VM
     and for a missing SSH public key, and show a plain message when it stops.
     """
     minimum = gib * 1024 * 1024 * 2
-    small = 10 * 1024 * 1024 * 2
-    good = {"disks": {name: minimum}, "vendor": HYPERV[0], "product": HYPERV[1],
+    good = {"disks": machine_disks((("0:0:0:0", "sda", 0),), minimum), "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 --- quiet", "keys": None}
     keyed = "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 ozo.rootkey=1 --- quiet"
     # The reason line each of a lab file's refusals must show, by kind
     reasons = {"computer": "This computer isn't a Hyper-V virtual machine.",
-               "disk": f"The first disk ({name}) is missing or smaller than {gib} GiB.",
+               "disk": f"The first disk (SCSI LUN 0) is missing or smaller than {gib} GiB.",
+               "many": "More than one disk is a first disk (SCSI LUN 0).",
                "missing": "This ISO should hold an SSH public key, but it's missing."}
     # Build the cases: (description, what differs from a good machine, the kind of refusal, or None if it should pass)
-    cases = [
-        (f"a missing /dev/{name}", {"disks": {name: None}}, "disk"),
-        (f"a 10 GiB /dev/{name}", {"disks": {name: small}}, "disk"),
-        (f"a /dev/{name} one sector under {gib} GiB", {"disks": {name: minimum - 1}}, "disk"),
-        (f"a {gib} GiB /dev/{name}", {}, None)]
-    # Iterate over the other disks whose size the guard reads
-    for other in sorted(set(re.findall(r"/sys/block/([a-z]+)/size", guard)) - {name}):
-        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", {"disks": {name: minimum, other: minimum}}, "disk"))
-        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", {"disks": {name: minimum, other: small}}, None))
+    cases = [(text, {"disks": machine_disks(disks, minimum)}, refusal) for text, disks, refusal, _disk in DISK_CASES]
     # Determine if the file is a lab file
     if lab:
         qemu = {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}
@@ -1588,6 +1605,8 @@ def check_guard(guard, name, gib, lab, failures):
         # Determine if the guard didn't finish
         if code is None:
             failures.append(f"disk: the guard in partman/early_command didn't finish within {GUARD_TIMEOUT} s for {description}; it must wait with sleep (which the test replaces), not a busy loop or another blocking command")
+            # Every other case would wait as long
+            return
         # ElseIf determine if the guard used a command the test doesn't provide
         elif code == 127:
             failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for {description}; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
@@ -1609,7 +1628,7 @@ def check_guard(guard, name, gib, lab, failures):
             if given != [kind]:
                 failures.append(f"disk: the guard in partman/early_command must show the reason {reasons[kind]!r} for {description}, but shows {' and '.join(repr(reasons[found]) for found in given) or 'no known reason'}")
             # Determine if it offers to try again for anything but the disk, or not for the disk
-            if ("or try again" in shown) != ("disks" in changes):
+            if ("or try again" in shown) != (kind == "disk"):
                 failures.append(f"disk: the guard in partman/early_command must say 'or try again' for a wrong disk and nothing else, but gets it wrong for {description}")
         # Determine if a lab file's guard waited
         if lab and should_stop and waited:
@@ -1620,13 +1639,27 @@ def check_guard(guard, name, gib, lab, failures):
         # Determine if the guard showed something without stopping
         if not should_stop and shown:
             failures.append(f"disk: the guard in partman/early_command shows a message for {description}, which it lets through")
-        # Determine if the guard changed an answer without stopping
+        disk = dict((text, f"/dev/{name}") for text, _disks, _refusal, name in DISK_CASES).get(description, "/dev/sda")
+        # Iterate over the settings that name a disk
+        for question in DISK_QUESTIONS:
+            chosen = answers.pop(question, None)
+            # Determine if the guard chose a disk on a machine it refuses, or the wrong one on a good machine
+            if should_stop and chosen is not None:
+                failures.append(f"disk: the guard in partman/early_command sets {question} to '{chosen}' for {description}, which it must refuse")
+            elif not should_stop and code == 0 and chosen != disk:
+                failures.append(f"disk: the guard in partman/early_command sets {question} to '{chosen}' for {description}, expected '{disk}'")
+        # Determine if the guard changed another answer without stopping
         if not should_stop and answers:
             failures.append(f"disk: the guard in partman/early_command changes {', '.join(answers)} for {description}, which it lets through")
     # Determine if the file is a lab file
     if lab:
+        # Run the guard on a good machine whose installer can't be told which disk to use
+        code, waited, shown, _missing, _answers = run_guard(guard, good, set_fails=True)
+        # Determine if the guard let it through, or didn't say why
+        if not waited or "The installer couldn't be told which disk to use." not in shown:
+            failures.append(f"disk: the guard in partman/early_command must stop, and say why, if debconf-set fails (exit {code})")
         # Run the guard once more, on a machine it refuses, with a sleep and a debconf-set that fail
-        code, waited, _shown, _missing, _answers = run_guard(guard, {**good, "disks": {name: None}}, sleep_fails=True)
+        code, waited, _shown, _missing, _answers = run_guard(guard, {**good, "disks": []}, sleep_fails=True)
         # Determine if the guard stopped waiting, or went round its loop without stopping
         if not waited:
             failures.append(f"disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit {code}); use 'while :; do sleep 3600 || tail -f /dev/null; done'")

@@ -15,7 +15,7 @@ You don't usually download this repository yourself: `ozo-lab-implement-prerequi
 This repository was named `OZO-AD-Lab` until December 2026. Version 2.0.0 is the first release under the new name; if you have a lab built from a 1.x release, see [Upgrading from a 1.x lab](#upgrading-from-a-1x-lab).
 
 ## Security warning
-The lab's passwords are published on purpose. Use the lab only on an isolated, disposable network: never connect its switch to your local network (LAN) or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
+The lab's passwords are published on purpose. Keep the lab on its own disposable network: never connect its switch to your local network (LAN) or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
 
 Lab VMs can reach your LAN through network address translation (NAT). Windows NAT (WinNAT) forwards their traffic to any address the host can reach, including other machines on your LAN, and that traffic arrives with the host's IP address. A machine on your LAN therefore can't tell lab traffic from the host's own, so firewall rules or Secure Shell (SSH) `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
 
@@ -135,10 +135,10 @@ Each VM gets a static address, so it doesn't need the domain controller. It also
 Each ISO shows a menu with one entry, and starts the install after 60 seconds, or at once if you press Enter. The install then runs by itself.
 
 ### Disks
-Each install erases the VM's first disk, `/dev/sda`, without asking, and leaves the VM's other disks alone. Before it writes anything, it stops if:
+Each install erases the VM's first disk, without asking, and leaves the VM's other disks alone. The first disk is the one at SCSI address (LUN) 0, whatever Linux names it. Before it writes anything, it stops if:
 
 - the computer isn't a Hyper-V VM;
-- the first disk is missing or too small (under 70 GiB for AlmaLinux, or 36 GiB for Debian);
+- the first disk is missing or too small (under 70 GiB for AlmaLinux, or 36 GiB for Debian), or there's more than one;
 - the ISO should hold an SSH public key, but the key is missing or, on AlmaLinux, damaged.
 
 It then shows the reason and waits until you turn the VM off. On Debian, a damaged key stops the install near its end instead, with an error message.
@@ -293,7 +293,7 @@ The Linux VMs install OpenZFS, which is licensed under the Common Development an
 ## Trademarks
 Active Directory, Hyper-V, Microsoft Edge, PowerShell, Windows and Windows Server are trademarks of the Microsoft group of companies. GitHub is a trademark of GitHub, Inc. Claude and Claude Code are trademarks of Anthropic. This project isn't affiliated with, sponsored by or endorsed by any of these organisations; their names are used only to identify the software that the lab works with or was built with.
 
-Contoso is a fictitious company that Microsoft uses in its documentation. The lab uses `contoso.com` only as the name of its isolated test domain.
+Contoso is a fictitious company that Microsoft uses in its documentation. The lab uses `contoso.com` only as the name of its disposable test domain.
 
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.

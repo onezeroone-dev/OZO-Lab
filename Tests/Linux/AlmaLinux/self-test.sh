@@ -24,10 +24,10 @@
 #   h01-h10   holes found in Contesta's first audit
 #   t01-t39   holes found in later audits (password expiry and shell), and
 #             the lab VM's expiry and SSH drop-in, first in %post (t36-t39)
-#   n01-n16   the lab VM's pinned network, host name and disk, where a
+#   n01-n20   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g50   the lab VM's guard: the disk (g01-g13), Hyper-V virtual machines
+#   g01-g62   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V virtual machines
 #             only (g14-g20), the message and the wait when it refuses an
 #             install (g21-g25), the ISO's SSH public key (g26-g31),
 #             'or try again' for a wrong disk only (g32-g33), a wait that never
@@ -619,17 +619,33 @@ new_case n05-lab-grub-line-differs "$LAB"
 sub "# Kickstart for the OZO Linux Lab AlmaLinux VM (Hyper-V Generation 2)\n" "# Kickstart for the OZO Linux Lab AlmaLinux VM (Hyper-V Generation 2)\n#   inst.ks=hd:LABEL=X:/ks.cfg ip=172.16.1.5::172.16.1.1:255.255.255.0:::none nameserver=1.1.1.1\n"
 expect 1 "lab: a header GRUB line has ip=172.16.1.5::172.16.1.1:255.255.255.0:::none"
 new_case n06-lab-disk-everywhere "$LAB"
-suball "sda" "sdb"
-expect 1 "lab: ignoredisk --only-use is 'sdb', expected 'sda'" "lab: part /boot has --ondisk='sdb'"
+suball "SCSI LUN 0" "SCSI LUN 1"
+expect 1 "lab: the header's Storage is 'SCSI LUN 1 (the OS disk); data disks are left untouched', expected 'SCSI LUN 0" "lab: the header's OS disk is 'SCSI LUN 1, at least 70 GiB"
 new_case n07-lab-dhcp "$LAB"
 sub "network --bootproto=static" "network --bootproto=dhcp"
 expect 1 "lab: network --bootproto is 'dhcp', expected 'static'"
+# The $ is kickstart text in the disk cases
+# shellcheck disable=SC2016
+{
 new_case n08-lab-no-ignoredisk "$LAB"
-sub "ignoredisk --only-use=sda\n" ""
-expect 1 "lab: ignoredisk --only-use is '', expected 'sda'"
+sub 'ignoredisk --only-use=$disk\n' ""
+expect 1 "lab: ignoredisk --only-use is '', expected 'sdc' (for data disks before the first disk)"
 new_case n09-lab-clearpart-all-drives "$LAB"
-sub " --drives=sda" ""
-expect 1 "lab: clearpart --drives is '', expected 'sda'"
+sub ' --drives=$disk' ""
+expect 1 "lab: clearpart --drives is '', expected 'sdc' (for data disks before the first disk)"
+new_case n17-lab-names-a-disk "$LAB"
+sub "zerombr\n" "zerombr\nclearpart --all --drives=sda\n"
+expect 1 "lab: the ignoredisk, clearpart and part lines (and any --boot-drive) must come only from /tmp/ozo-disk.cfg"
+new_case n18-lab-names-a-partition "$LAB"
+sub "zerombr\n" "zerombr\npart /data --ondisk=sda --size=100\n"
+expect 1 "lab: the ignoredisk, clearpart and part lines (and any --boot-drive) must come only from /tmp/ozo-disk.cfg"
+new_case n19-lab-no-include "$LAB"
+sub "%include /tmp/ozo-disk.cfg\n" ""
+expect 1 "lab: 0 '%include /tmp/ozo-disk.cfg' lines, expected 1"
+new_case n20-lab-include-twice "$LAB"
+sub "zerombr\n" "zerombr\n%include /tmp/ozo-disk.cfg\n"
+expect 1 "lab: 2 '%include /tmp/ozo-disk.cfg' lines, expected 1"
+}
 new_case n11-lab-renamed "$LAB" x.cfg
 suball "172.16.1.3" "172.16.1.9"
 expect 1 "lab: no pinned requirements for 'x.cfg', which looks like an OZO Linux Lab file"
@@ -644,19 +660,19 @@ expect 1 "lab: no pinned requirements for 'x.cfg', which looks like an OZO Linux
 # Lab VM disk guard: run against a fake /sys, sandboxed and unprivileged (g cases)
 # The $ is kickstart text, not a shell expansion here
 # shellcheck disable=SC2016
-GUARD='size=$(cat /sys/block/sda/size 2>/dev/null) || size=0'
+GUARD='size=$(cat "$1/size" 2>/dev/null) || size=0'
 new_case g01-lab-no-guard "$LAB"
-sub "/sys/block/sda/size" "/sys/block/sdb/size"
-expect 1 "lab: no %pre checks /sys/block/sda/size"
+sub "/sys/bus/scsi/devices/*:0:0:0/block/sd*" "/sys/block/sda"
+expect 1 "lab: no %pre finds the OS disk in /sys/bus/scsi/devices/ and writes /tmp/ozo-disk.cfg"
 new_case g02-lab-guard-threshold-low "$LAB"
 sub "-ge 146800640" "-ge 14680064"
-expect 1 "lab: the disk guard doesn't stop for a sda one sector under 70 GiB (exit 0)"
+expect 1 "lab: the disk guard doesn't stop for a first disk one sector under the minimum (exit 0)"
 new_case g03-lab-guard-missing-passes "$LAB"
 sub "|| size=0" "|| size=999999999999"
-expect 1 "lab: the disk guard doesn't stop for a missing sda (exit 0)"
+expect 1 "lab: the disk guard doesn't stop for a missing first disk (exit 0)"
 new_case g04-lab-guard-stops-good-disk "$LAB"
 sub "-ge 146800640" "-ge 156800640"
-expect 1 "lab: the disk guard stops for a 70 GiB sda (exit -9)"
+expect 1 "lab: the disk guard stops for a first disk of the minimum size (exit -9)"
 new_case g05-lab-guard-no-erroronfail "$LAB"
 sub "%pre --erroronfail" "%pre"
 expect 1 "lab: the disk guard %pre (line"
@@ -673,28 +689,23 @@ expect 1 "runs '/usr/bin/id' by its path"
 new_case g08-lab-guard-masked-127 "$LAB"
 sub "$GUARD" "nosuchcmd || true
 $GUARD"
-expect 1 "lab: the disk guard uses a command the test doesn't provide ('nosuchcmd') for a 70 GiB sda, and hides its exit 127"
+expect 1 "lab: the disk guard uses a command the test doesn't provide ('nosuchcmd') for a first disk of the minimum size, and hides its exit 127"
 new_case g09-lab-guard-unknown-command "$LAB"
-sub "    exit 1
-fi
-%end" "    exit 1
-fi
-id -u
-%end"
-expect 1 "lab: the disk guard uses a command the test doesn't provide (exit 127) for a 70 GiB sda"
+sub "EOF\n%end\n\n# System" "EOF\nid -u\n%end\n\n# System"
+expect 1 "lab: the disk guard uses a command the test doesn't provide (exit 127) for a first disk of the minimum size"
 new_case g10-lab-guard-waits "$LAB"
 sub "while :; do sleep 3600 || tail -f /dev/null; done" "while :; do :; done"
-expect 1 "lab: the disk guard didn't finish within 10 s for a missing sda"
+expect 1 "lab: the disk guard didn't finish within 10 s for a missing first disk"
 new_case g11-lab-minimum-below-layout "$LAB"
-sub "/dev/sda, at least 70 GiB" "/dev/sda, at least 60 GiB"
+sub "SCSI LUN 0, at least 70 GiB" "SCSI LUN 0, at least 60 GiB"
 sub "-ge 146800640" "-ge 125829120"
 expect 1 "lab: the header's OS disk minimum is 60 GiB (61440 MiB), but the layout needs"
 new_case g12-lab-header-os-disk-differs "$LAB"
-sub "/dev/sda, at least 70 GiB" "/dev/sdb, at least 70 GiB"
-expect 1 "lab: the header's OS disk is /dev/sdb, expected /dev/sda"
+sub "SCSI LUN 0, at least 70 GiB" "/dev/sda, at least 70 GiB"
+expect 1 "lab: the header's OS disk is '/dev/sda, at least 70 GiB"
 new_case g13-lab-header-os-disk-missing "$LAB"
-sub "# OS disk     : /dev/sda, at least 70 GiB" "# OS disk     : /dev/sda"
-expect 1 "lab: the header's OS disk is '/dev/sda"
+sub "# OS disk     : SCSI LUN 0, at least 70 GiB" "# OS disk     : SCSI LUN 0"
+expect 1 "lab: the header's OS disk is 'SCSI LUN 0"
 # Lab VM guard: Hyper-V virtual machines only, with no override; what a refused install shows; and the ISO's SSH public key
 # The $ and quotes in these cases are kickstart text
 # shellcheck disable=SC2016
@@ -705,7 +716,7 @@ sub "$VM_TEST" "if true; then"
 expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)" "doesn't stop for a computer with no SMBIOS strings (exit 0)"
 new_case g15-lab-guard-result-ignored "$LAB"
 sub "# Determine if a check failed" "reason="
-expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)" "doesn't stop for a missing sda (exit 0)"
+expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)" "doesn't stop for a missing first disk (exit 0)"
 new_case g16-lab-guard-vendor-only "$LAB"
 sub ' && test "$product" = "Virtual Machine"; then' "; then"
 expect 1 "lab: the disk guard doesn't stop for a Microsoft computer that isn't a virtual machine (exit 0)"
@@ -724,16 +735,16 @@ sub 'test "$product" = "Virtual Machine"; then' 'echo "$product" | grep -q "^Vir
 expect 1 "lab: the disk guard doesn't stop for a product name that only starts with 'Virtual Machine' (exit 0)"
 new_case g21-lab-guard-no-message "$LAB"
 sub '        echo "  Nothing was written to any disk."\n' ""
-expect 1 "lab: the disk guard doesn't show 'Nothing was written' on console 9 for a missing sda"
+expect 1 "lab: the disk guard doesn't show 'Nothing was written' on console 9 for a missing first disk"
 new_case g22-lab-guard-hidden-message "$LAB"
 sub "        awk 'BEGIN" "        : 'BEGIN"
 expect 1 "lab: the disk guard doesn't show '\\x1b[12;9]' on console 9 for a QEMU computer"
 new_case g23-lab-guard-message-on-stderr "$LAB"
 sub "    } > /dev/tty9" "    } >&2"
-expect 1 "lab: the disk guard doesn't show 'Turn this computer off' on console 9 for a missing sda"
+expect 1 "lab: the disk guard doesn't show 'Turn this computer off' on console 9 for a missing first disk"
 new_case g24-lab-guard-no-wait "$LAB"
 sub "    while :; do sleep 3600 || tail -f /dev/null; done\n" "    exit 1\n"
-expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+expect 1 "lab: the disk guard stops for a missing first disk but doesn't wait"
 new_case g25-lab-guard-carries-on "$LAB"
 sub "    while :; do sleep 3600 || tail -f /dev/null; done\n    exit 1\n" ""
 expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)"
@@ -754,10 +765,10 @@ sub "grep -qwF 'ozo.rootkey=1'" "grep -qF 'ozo.rootkey=1'"
 expect 1 "lab: the disk guard stops for ozo.rootkey=10 and no key file (exit -9)"
 new_case g31-lab-guard-always-talks "$LAB"
 sub "# Determine if a check failed" "echo hello > /dev/tty9"
-expect 1 "lab: the disk guard shows a message for a 70 GiB sda, which it lets through"
+expect 1 "lab: the disk guard shows a message for a first disk of the minimum size, which it lets through"
 new_case g32-lab-guard-disk-no-try-again "$LAB"
 sub "off, or try again." "off."
-expect 1 "lab: the disk guard must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing sda"
+expect 1 "lab: the disk guard must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing first disk"
 new_case g33-lab-guard-hyper-v-try-again "$LAB"
 sub 'action="Turn this computer off."' 'action="Turn this computer off, or try again."'
 expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
@@ -776,12 +787,12 @@ sub 'test "$good" -ge 1 && test "$good" -eq "$(grep -c '"''"' "$keys")"' 'test "
 expect 1 "doesn't stop for ozo.rootkey=1 and a damaged key with no newline (exit 0)" "doesn't stop for a damaged key with no newline, without ozo.rootkey=1 (exit 0)" "doesn't stop for ozo.rootkey=1, a good key and a damaged one with no newline (exit 0)" "stops for ozo.rootkey=1 and a good key with no newline"
 new_case g38-lab-guard-wait-ends-after-good-sleep "$LAB"
 sub "while :; do sleep 3600 || tail -f /dev/null; done" "until sleep 3600; do tail -f /dev/null; done"
-expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+expect 1 "lab: the disk guard stops for a missing first disk but doesn't wait"
 new_case g39-lab-guard-wait-ends-after-9-rounds "$LAB"
 sub "    while :; do sleep 3600 ||" '    round=0\n    while test "$round" -lt 9; do round=$((round + 1)); sleep 3600 ||'
-expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+expect 1 "lab: the disk guard stops for a missing first disk but doesn't wait"
 new_case g40-lab-guard-no-exit "$LAB"
-sub "    exit 1\nfi\n%end" "fi\n%end"
+sub "    exit 1\nfi\n# Name" "fi\n# Name"
 expect 1 "lab: the disk guard must end with 'exit 1' after its 'while :;' loop"
 new_case g41-lab-pre-before-guard "$LAB"
 sub "%pre --erroronfail" '%pre\nwipefs -a /dev/sda\n%end\n%pre --erroronfail'
@@ -792,13 +803,13 @@ expect 1 "lab: 2 scripts run before the disks are partitioned (%pre (line"
 # The reason line, per kind of refusal (Contesta's A08 and A09), and the SMBIOS strings matched exactly (A06, A07)
 new_case g43-lab-guard-no-reason "$LAB"
 sub '        echo "  $reason"\n' ""
-expect 1 "lab: the disk guard must show the reason 'The first disk (sda) is missing or smaller than 70 GiB.' for a missing sda, but shows no known reason"
+expect 1 "lab: the disk guard must show the reason 'The first disk (SCSI LUN 0) is missing or smaller than 70 GiB.' for a missing first disk, but shows no known reason"
 new_case g44-lab-guard-computer-reason "$LAB"
-sub "This computer isn't a Hyper-V virtual machine." "The first disk (sda) is missing or smaller than 70 GiB."
-expect 1 "virtual machine.\" for a QEMU computer, but shows 'The first disk (sda) is missing or smaller than 70 GiB.'"
+sub "This computer isn't a Hyper-V virtual machine." "The first disk (SCSI LUN 0) is missing or smaller than 70 GiB."
+expect 1 "virtual machine.\" for a QEMU computer, but shows 'The first disk (SCSI LUN 0) is missing or smaller than 70 GiB.'"
 new_case g45-lab-guard-disk-reason "$LAB"
-sub 'reason="The first disk (sda) is missing or smaller than 70 GiB."' 'reason="The first disk (sda) is missing or smaller than 60 GiB."'
-expect 1 "smaller than 70 GiB.' for a 10 GiB sda, but shows no known reason"
+sub 'reason="The first disk (SCSI LUN 0) is missing or smaller than 70 GiB."' 'reason="The first disk (SCSI LUN 0) is missing or smaller than 60 GiB."'
+expect 1 "smaller than 70 GiB.' for a 10 GiB first disk, but shows no known reason"
 new_case g46-lab-guard-missing-key-reason "$LAB"
 sub "This ISO should hold an SSH public key, but it's missing." "This ISO's SSH public key is damaged."
 expect 1 "for ozo.rootkey=1 and no key file, but shows \"This ISO's SSH public key is damaged.\""
@@ -814,6 +825,44 @@ expect 1 "lab: the disk guard doesn't stop for a product name that only ends wit
 new_case g50-lab-guard-no-exit-until-loop "$LAB"
 sub "    while :; do sleep 3600 || tail -f /dev/null; done\n    exit 1\n" "    until false; do sleep 3600 || tail -f /dev/null; done\n"
 expect 1 "lab: the disk guard must end with 'exit 1' after its 'while :;' loop"
+# The guard finds the disk at SCSI LUN 0 whatever its name, and names that disk and no other. The old guard read sda; on Hyper-V, LUN 0 was sdc in 1 start of 2 (2026-12-10)
+new_case g51-lab-guard-sda-only "$LAB"
+sub "/sys/bus/scsi/devices/*:0:0:0/block/sd*" "/sys/bus/scsi/devices/*:0:0:0/block/sda"
+expect 1 "lab: the disk guard stops for data disks before the first disk (exit -9)"
+new_case g52-lab-guard-old-one "$LAB"
+sub "/sys/bus/scsi/devices/*:0:0:0/block/sd*" "/sys/block/sda # /sys/bus/scsi/devices/"
+expect 1 "lab: the disk guard stops for data disks before the first disk (exit -9)" "lab: the disk guard doesn't stop for a small first disk and a big data disk named sda (exit 0)" "lab: the disk guard doesn't stop for no first disk but big data disks (exit 0)"
+new_case g53-lab-guard-host-0-only "$LAB"
+sub "/devices/*:0:0:0/" "/devices/0:0:0:0/"
+expect 1 "lab: the disk guard stops for a first disk named sdaa on another host (exit -9)"
+new_case g54-lab-guard-any-lun "$LAB"
+sub "/devices/*:0:0:0/" "/devices/*:0:0:*/"
+expect 1 "lab: the disk guard stops for data disks before the first disk (exit -9)"
+new_case g55-lab-guard-any-target "$LAB"
+sub "/devices/*:0:0:0/" "/devices/*:0/"
+expect 1 "for big disks at LUN 0 of another target or channel, but shows"
+new_case g56-lab-guard-counts-dvd "$LAB"
+sub "/block/sd*" "/block/*"
+expect 1 "lab: the disk guard stops for a DVD drive at LUN 0 of another host (exit -9)"
+new_case g57-lab-guard-two-first-disks "$LAB"
+sub 'test "$#" -gt 1' 'test "$#" -gt 2'
+expect 1 "lab: the disk guard doesn't stop for two first disks (exit 0)" "for two first disks, one of them small, but shows"
+new_case g58-lab-guard-names-sda "$LAB"
+sub 'disk=${1##*/}' 'disk=sda'
+expect 1 "lab: ignoredisk --only-use is 'sda', expected 'sdc' (for data disks before the first disk)" "lab: clearpart --drives is 'sda', expected 'sdaa' (for a first disk named sdaa on another host)"
+new_case g59-lab-guard-one-partition-on-sda "$LAB"
+sub '--ondisk=$disk --size=2048' '--ondisk=sda --size=2048'
+expect 1 "lab: part /boot has --ondisk='sda', expected 'sdc' (for data disks before the first disk)"
+new_case g60-lab-guard-writes-before-refusing "$LAB"
+sub "# Determine if a check failed" "echo > /tmp/ozo-disk.cfg"
+expect 1 "lab: the disk guard writes /tmp/ozo-disk.cfg for a missing first disk, which it must refuse"
+new_case g61-lab-guard-many-reason "$LAB"
+sub "More than one disk is a first disk (SCSI LUN 0)." "Something else."
+expect 1 "lab: the disk guard must show the reason 'More than one disk is a first disk (SCSI LUN 0).' for two first disks, but shows no known reason"
+new_case g62-lab-guard-no-disk-file "$LAB"
+sub 'cat > /tmp/ozo-disk.cfg' 'cat > /dev/null'
+sub "# List the disks" "# /tmp/ozo-disk.cfg\n# List the disks"
+expect 1 "lab: no part lines in /tmp/ozo-disk.cfg (for a first disk of the minimum size)"
 # The %post section that adds the ISO's SSH public key for root
 new_case key01-lab-no-key-section "$LAB"
 sub "keys=/ozo-root-keys.cfg\n# Determine if the ISO holds a key\n" "keys=/ozo-other.cfg\n"

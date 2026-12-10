@@ -27,7 +27,7 @@ Labels: **Verified** (observed or tested, with evidence), **Inferred**
 - **The preseed is tied to trixie** (`mirror/suite` and the literal codename in the Origins-Pattern lines). Debian 14 needs a new file (D2).
 - **Boot:** the network and the preseed URL must be on the GRUB line, because d-i configures the network before it fetches the file. The options go before `---`; anything after it is copied into the installed system's kernel command line. The full line is in the file header and the README. **Verified** against the 13.8.0 netinst GRUB entries (`linux /install.amd/vmlinuz vga=788 --- quiet`).
 - **The netinst initrd** has GNU wget with HTTPS and CA certificates, plus `hv_vmbus` and `hv_storvsc`; `hv_netvsc` comes from the nic-modules udeb. **Verified** from `debian-13.8.0-amd64-netinst.iso` 2026-12-05.
-- **Disk layout:** `/dev/sda` only, GPT and LVM (VG `debian`), ext4. ESP 600 MB and `/boot` 1024 MB sit outside LVM. LVs are `/` 10 GB, `/var` 10 GB, `/var/log` 2 GB, `/var/tmp` 2 GB, `/tmp` 2 GB (on disk, to save RAM for ZFS's ARC), `/home` 4 GB, `/srv` 1 GB and swap 4 GB. The total is 36,624 MB (partman MB are 10^6 bytes). The guard minimum is 36 GiB (75497472 sectors).
+- **Disk layout:** the disk at SCSI LUN 0 only (the guard sets `partman-auto/disk`; D24), GPT and LVM (VG `debian`), ext4. ESP 600 MB and `/boot` 1024 MB sit outside LVM. LVs are `/` 10 GB, `/var` 10 GB, `/var/log` 2 GB, `/var/tmp` 2 GB, `/tmp` 2 GB (on disk, to save RAM for ZFS's ARC), `/home` 4 GB, `/srv` 1 GB and swap 4 GB. The total is 36,624 MB (partman MB are 10^6 bytes). The guard minimum is 36 GiB (75497472 sectors).
 - **Disk guard** (`partman/early_command`): it waits forever instead of exiting (since D22 a stopped `sleep` or `tail` doesn't end the loop, only killing its shell does, and it first takes back the answers that let partitioning run unasked), because d-i only shows a "Failed to run preseeded command" dialog on a non-zero exit, and Continue would then partition anyway. The reason is logged with `logger -s -t ozo-guard` (Alt+F4 console) and, since D18, shown on a console of its own. **Verified** from the d-i source, and in nested guests on 2026-12-09. The kickstart's guard has waited too since D18.
 - **SSH keys-only, three layers:** the openssh-server debconf answers; the drop-in `/etc/ssh/sshd_config.d/10-ozo-linux-lab.conf`; and the main `sshd_config` reading `Include` at line 12, so the drop-in wins (first value wins in sshd). **Verified** in the trixie package.
 - **Automatic updates:** `/etc/apt/apt.conf.d/52ozo-linux-lab-unattended-upgrades` sorts after the package's 20auto-upgrades and 50unattended-upgrades. It adds trixie-updates (the package default covers only the release and security) and sets `Automatic-Reboot "false"`. APT's `apt-daily-upgrade.timer` runs unattended-upgrade. **Verified** against unattended-upgrades 2.12.
@@ -49,8 +49,8 @@ preseed's addresses were changed.
   runs then.
 - **One of those wasn't staged:** with a 40 GiB disk and two 10 GiB ones, the
   installer once named a 10 GiB one `sda`, and the guard stopped it. In another
-  run of the same guest, `sda` was the 40 GiB one. If it happens on Hyper-V,
-  turning the VM off and on may be all it takes (**Inferred**).
+  run of the same guest, `sda` was the 40 GiB one. It does happen on
+  Hyper-V (2026-12-10); since D24 the disk's name doesn't matter.
 - **With a key:** `/root/.ssh` 0700, `authorized_keys` 0600, one fingerprint in
   `/root/ozo-root-key.log`, `ssh -t` behaves as on AlmaLinux, and
   `ozo.rootkey=1` isn't on the installed system's boot line. **Verified**.
@@ -92,7 +92,7 @@ preseed's addresses were changed.
 ## Hypotheses to test
 
 - The static `netcfg/*` values on the GRUB line apply at critical priority with no DHCP attempt.
-- `/dev/sda` is the 40 GiB OS disk at SCSI LUN 0 on the Hyper-V VM.
+- ~~`/dev/sda` is the 40 GiB OS disk at SCSI LUN 0 on the Hyper-V VM.~~ **Disproved** for Hyper-V by the AlmaLinux install, 2026-12-10 (D24).
 - `grub-installer/force-efi-extra-removable` plus the EFI entry boots on Hyper-V Gen 2.
 - The installed NIC is `eth0`.
 

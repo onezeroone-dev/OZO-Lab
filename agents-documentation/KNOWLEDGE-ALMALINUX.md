@@ -50,8 +50,8 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 - Files and targets (as of 2026-12-04; the `za-*` files were removed, D4): **Verified**
   - `guest.onezeroone.dev-ks.cfg`: AlmaLinux 9 KVM guest, DHCP, hostname `almalinux`, `qemu-guest-agent`, root locked, `user` expired.
   - `ozo-almalinux-10-guest-ks.cfg`: AlmaLinux 10 KVM guest, DHCP, EPEL + `dnf-automatic` with `apply_updates = yes`, root locked, `user` expired.
-  - `ozo-linux-lab-almalinux-10-vm.cfg`: AlmaLinux 10 Hyper-V Gen 2 VM for the OZO Linux Lab (D5). `ignoredisk --only-use=sda` leaves the ZFS data disks alone. `hyperv-daemons`, static 172.16.1.3, root expired, key-only SSH drop-in `/etc/ssh/sshd_config.d/10-ozo-linux-lab.conf`, `reboot --eject`, needs a disk of at least 70 GiB. Since 2026-12-05 it has two more features:
-    - a `%pre --erroronfail` disk guard that aborts if `sda` is missing or under 146800640 sectors (70 GiB; the layout needs 71,256 MiB) (D14);
+  - `ozo-linux-lab-almalinux-10-vm.cfg`: AlmaLinux 10 Hyper-V Gen 2 VM for the OZO Linux Lab (D5). `ignoredisk --only-use=<disk>` leaves the ZFS data disks alone; the guard finds the disk and writes that line (D24). `hyperv-daemons`, static 172.16.1.3, root expired, key-only SSH drop-in `/etc/ssh/sshd_config.d/10-ozo-linux-lab.conf`, `reboot --eject`, needs a disk of at least 70 GiB. Since 2026-12-05 it has two more features:
+    - a `%pre --erroronfail` disk guard that aborts if the disk at SCSI LUN 0 is missing or under 146800640 sectors (70 GiB; the layout needs 71,256 MiB) (D14);
     - dnf-automatic applying all updates daily with `reboot = never` via `dnf-automatic.timer` (D13). The header documents the GRUB line to install it.
 - All use the same LVM layout (separate `/var`, `/var/log`, `/var/log/audit`, `/tmp`, `/var/tmp`, `/home`, `/srv`, 4 GiB swap), SELinux enforcing, firewalld with SSH, chrony, `clearpart --all` and `zerombr`. **Verified**.
 - Installing the lab VM with the DC off: the installer fetches the kickstart before reading its `network` line, so the GRUB line needs `ip=172.16.1.3::172.16.1.1:255.255.255.0:::none nameserver=1.1.1.1` as well as `inst.ks=`. The empty interface field makes NetworkManager's initrd parser build a connection that isn't bound to an interface name. **Inferred** from NetworkManager source (`nmi-cmdline-reader.c`); not run.
@@ -121,7 +121,7 @@ for its addresses in the full installs. Not Hyper-V; Secure Boot off.
 - **EL10 uses dnf 4, not dnf5.** AlmaLinux 10.3 ships `dnf-4.20.0` and `dnf-automatic-4.20.0`. The config is `/etc/dnf/automatic.conf`, `[commands]` `apply_updates`, `upgrade_type` and `reboot` (`never`, `when-changed` or `when-needed`). `dnf-automatic.timer` follows the config; `-download.timer` runs `--no-installupdates`. **Verified** 2026-12-05 (Linny loaded the config through the RPM's `AutomaticConfig` class).
 - **ZFS with automatic kernel updates:** a kABI-tracking zfs kmod may not load on a new minor-release kernel (10.3 → 10.4) until OpenZFS rebuilds it, so the pools don't import. No data is lost: boot the previous kernel from GRUB. Prefer the DKMS ZFS packages (they need kernel-devel and gcc). **Inferred** (Linny, 2026-12-05). Whether an OpenZFS EL10 kmod repo exists isn't verified.
 - **libvirt's `default` network starts on first use, not at boot**, with the modular daemons: after a restart of `ozo-lab-alma10`, `virbr0` didn't exist (a server bound to 192.168.122.1 failed with "Cannot assign requested address") until a `virsh` call activated `virtnetworkd`, which then autostarted the network. `virt-install` does that itself. **Verified** 2026-12-08.
-- **virtio-scsi disk names can change between the installer and the installed system:** in the nested test the 80 GiB OS disk was `sda` in Anaconda (the guard passed) and `sdc` after the first boot. The layout mounts by UUID, so nothing broke. Hyper-V's SCSI LUN order hasn't shown this. **Verified** 2026-12-08 (nested only).
+- **virtio-scsi disk names can change between the installer and the installed system:** in the nested test the 80 GiB OS disk was `sda` in Anaconda (the guard passed) and `sdc` after the first boot. The layout mounts by UUID, so nothing broke. **Verified** 2026-12-08 (nested), and on Hyper-V inside the installer (D24).
 - **Stale ZFS labels stop the boot:** a file vdev deleted without `zpool labelclear` left labels in `/var/tmp`'s freed blocks on the lab VM; `blkid` then saw `xfs` and `zfs_member`, udev made no by-uuid link, and the boot stopped in emergency mode. Details in `claude/labs/ozo-linux-lab.md`. **Verified** 2026-12-08.
 - **EL10 openssh-server** ships `40-redhat-crypto-policies.conf` and `50-redhat.conf` in `sshd_config.d`, so the lab drop-in (`10-…`) is read first. `rootpw --allow-ssh` (new in RHEL 10) makes Anaconda add its own PermitRootLogin yes drop-in, so the suite fails it. **Verified** from the RPM, 2026-12-05.
 
@@ -131,7 +131,8 @@ for its addresses in the full installs. Not Hyper-V; Secure Boot off.
 
 ## Hypotheses to test
 
-- The lab VM's OS disk (LUN 0) is always `sda` in the installer, and `reboot --eject` ejects the Hyper-V ISO. **Hypothesis**: check at the first install.
+- ~~The lab VM's OS disk (LUN 0) is always `sda` in the installer.~~ **Disproved** on Hyper-V, 2026-12-10: LUN 0 was `sdc` on one start and `sda` on the next (D24).
+- ~~`reboot --eject` ejects the Hyper-V ISO.~~ It does. **Verified** 2026-12-10.
 - ~~Anaconda's error dialog for a failed `%pre --erroronfail` shows the guard's message.~~ It shows only a traceback ending in `ScriptError` (2026-12-09), so the guard shows its own message: see "The guard and the ISO's SSH key".
 
 ## Contesta's mutants (2026-12-08; harness in the scratchpad, not kept)

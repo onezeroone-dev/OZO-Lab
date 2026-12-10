@@ -21,6 +21,7 @@
 |2026-Dec-09|2.0.0|Changed: the Windows build folders are renamed, from `Builds/Client` to `Builds/Windows Client` and from `Builds/Server` to `Builds/Windows Server`.|
 |2026-Dec-09|2.0.0|Changed: the Linux lab's installer files install only on a Hyper-V virtual machine, and can't be told to skip that check. When they refuse a computer or its disk, they show a plain message saying why, that nothing was written and to turn the computer off, and wait.|
 |2026-Dec-09|2.0.0|Added: the Linux lab's installer files add an SSH public key for root, if the ISO they're built into holds one, and stop the install if that key is damaged or missing.|
+|2026-Dec-10|2.0.0|Fixed: the Linux lab's installer files find the VM's first disk by its SCSI address, not by the name `sda`, which another disk sometimes has. Before, such a start was refused.|
 |2026-Dec-10|2.0.0|Changed: the lab's configuration no longer lets the `All GPO Delegates` group control the two default domain policies, because that amounts to control of the domain.|
 |2026-Dec-10|2.0.0|Changed: the lab users' passwords never expire.|
 |2026-Dec-10|2.0.0|Fixed: 13 of the lab configuration's OU delegations named the wrong group or OU. The seven for service accounts applied to each department's people instead, and six of the seven for servers gave the `Administration Servers Delegates` group control of the other departments' servers.|

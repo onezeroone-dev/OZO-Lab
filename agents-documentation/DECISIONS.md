@@ -157,3 +157,20 @@ supersedes the old one, and note that in the old entry.
 - **An expired root password breaks** `sudo` on both systems, and `su` to root on Debian; `runuser`, and `su` to another account, still work. **Verified** in WSL. No post-install step uses either of the first two.
 - **Proved by nested installs (Linny, 2026-12-10; LOG.md):** all that D22 left open: that Debian's Continue reaches that question; that `tail -f` waits in both installers; that no package script needs `sudo` or `su` to root after the early expiry; and that AlmaLinux's key file is still there when its section runs last.
 - **Revisit if:** a post-install step needs `sudo`, or the preseed gains another answer that lets partitioning run unasked.
+
+## D23: The lab's published risks accepted (2026-12-10)
+
+- **Decision (the human):** accepted, as SECURITY.md publishes them unless noted:
+  - **The AD VMs' Windows Firewall is off and Remote Desktop is on.** The Windows builds here set both.
+  - **Lab VMs reach the local network through NAT.** The switch is OZO-Lab-Implement-Prerequisites'.
+  - **The ISOs erase the first disk without asking.** The answer files, kickstart and preseed here do it.
+  - **Secure Boot is off on the Linux VMs,** because the distributions don't sign the OpenZFS modules. OZO-Lab-Create-VMs sets it, and its SECURITY.md says so; this repo's doesn't.
+- **Why:** the OZO Lab `OVERVIEW.md`, "Security against friction": these are possible but unlikely attacks on a disposable lab, and the fixes cost the operator more.
+
+## D24: The Linux installers find the OS disk by its SCSI address (2026-12-10)
+
+- **Found:** in the AlmaLinux installer on Hyper-V, the OS disk (LUN 0) was `sdc` on one start and `sda` on the next. The guard refused the first. The old files could also have erased a big data disk that came up as `sda`.
+- **Decision (Linny):** both guards look for disks whose SCSI address ends in `:0:0:0` (channel, target and LUN 0), and refuse unless there's exactly one and it's big enough. Then they name it: AlmaLinux's `%pre` writes `ignoredisk`, `clearpart` and the `part` lines to `/tmp/ozo-disk.cfg`, which the kickstart includes (if it's missing, Anaconda stops); Debian's `early_command` sets `partman-auto/disk` and `grub-installer/bootdev`, and refuses if it can't. No other line in either file names a disk.
+- **The SCSI host number isn't checked:** it isn't always 0 (in a nested guest it was 1), so two controllers with a disk at LUN 0 each are refused rather than guessed at.
+- **The refusal says** "The first disk (SCSI LUN 0) is missing or smaller than ..." or "More than one disk is a first disk (SCSI LUN 0)."
+- **Revisit if:** the VMs get a second SCSI controller with a disk at LUN 0, or OZO-Lab-Create-VMs stops putting the OS disk there (`New-VM -NewVHDPath` does; its data disks follow).

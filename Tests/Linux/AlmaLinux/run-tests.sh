@@ -44,14 +44,15 @@
 #          in the header, the network line and any GRUB line in the header,
 #          and the host name ozo-lab-alma10 in the header and the network
 #          line;
-#        - the OS on sda only, and a header "OS disk : /dev/sda, at least N
-#          GiB" no smaller than the partition layout;
+#        - the OS only on the disk the guard chose, which no other line
+#          names, and a header "OS disk : SCSI LUN 0, at least N GiB" no smaller than the partition layout;
 #        - a %pre --erroronfail guard that lets only a Hyper-V virtual
-#          machine with an sda of N GiB install. It's run under sh on a fake
+#          machine with one disk at SCSI LUN 0, of N GiB, install, whatever
+#          the disk's name. It's run under sh on a fake
 #          machine, as nobody, with a minimal PATH, a time limit, and no
 #          network where unshare works; it may run no command by path and
-#          hide no "not found". It must refuse a missing sda, a 10 GiB one
-#          or one a sector under N GiB; any other SMBIOS vendor or product
+#          hide no "not found". It must refuse a missing disk, two
+#          of them, a 10 GiB one or one a sector under N GiB; any other SMBIOS vendor or product
 #          name; a missing SSH public key when the boot line has
 #          ozo.rootkey=1; and a damaged key. To refuse, it shows a message
 #          with the right reason on console 9 and waits for good, even if

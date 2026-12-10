@@ -14,8 +14,8 @@ Say which release you used, what you found and how to reproduce it. This is a on
 ## Risks accepted by design
 OZO Lab is a disposable test lab. Some of its settings would be unsafe anywhere else, and they're deliberate. Reports about these alone aren't treated as vulnerabilities:
 
-- **The lab's passwords are published on purpose.** Use the lab only on an isolated, disposable network: never connect its switch to your LAN or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
-- **Lab VMs can reach your local network through NAT,** with the host's IP address, so treat them as untrusted, and don't rely on the host's address to protect anything on your LAN.
+- **The lab's passwords are published on purpose.** Keep the lab on its own disposable network: never connect its switch to your local network (LAN) or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
+- **The lab network isn't fully isolated: lab VMs can reach your LAN** through network address translation (NAT), with the host's IP address. So treat them as untrusted, and don't rely on the host's address to protect anything on your LAN.
 - **Windows Firewall is off and Remote Desktop is on** in both Active Directory lab VMs.
 - **The custom ISOs erase the first disk without asking,** and can't tell one VM from another. The Windows ones will erase a physical computer too. Boot each one only in the lab VM it's made for.
 

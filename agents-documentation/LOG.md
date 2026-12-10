@@ -2,6 +2,19 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-10 (handoff: first install on Hyper-V)
+
+- Agents: the consultant, Linny, Commela.
+- First install of both customized ISOs on Hyper-V. AlmaLinux: every check passes, 8 of 8 restarts, with the OS disk not `sda` on 5. Debian: installed; its root checks wait for a password. Debian's installer had LUN 0 as `sdc` on 3 of 11 starts.
+- The human approved locking root's password when a key is installed (not started), accepted four published risks (D23) and replaced `Media/Hyper-V-Manager-04.png`.
+
+## 2026-12-10 (Linny: the OS disk is found by its SCSI address)
+
+- The first AlmaLinux install on Hyper-V was refused on 1 of 2 starts: LUN 0 was `sdc`. Both guards now choose the one disk at LUN 0 (D24). New self-test cases: AlmaLinux `n17`-`n20`, `g51`-`g62`; Debian `d63`-`d73`; `d20`, `d21` and `p14` (a guard that reads `sdb` by name) removed.
+- Nested guests in the WSL distro Debian (which now has QEMU and OVMF), the OS disk at LUN 0 of a second controller and two data disks on the first, so it came up as `sdc` at `1:0:0:0`: both installs chose `sdc`; the data disks' images stayed at 0 bytes, and each installed system booted and answered on SSH. Refused as meant, with all images at 0 bytes: two disks at LUN 0 (AlmaLinux); a 10 GiB LUN 0 beside a 40 GiB LUN 1 (Debian). One Debian install first stopped at "Select and install software": a package download was reset; a second try passed.
+- The checks now stop at the first case that times out, because each would wait 10 seconds.
+- Not run by Contesta yet.
+
 ## 2026-12-10 (handoff)
 
 - Agents: the consultant, Contesta, Commela, PaulBlart.
