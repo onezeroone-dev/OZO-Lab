@@ -6,15 +6,15 @@
 # kickstart, or one of the two guests in fixtures/ (copies of
 # ozo-kickstart-library's, which only test the checker), into a temporary
 # folder, breaks it with a text substitution, runs run-tests.sh on that folder,
-# and checks both the exit code and the expected FAIL message. A substitution that doesn't apply (for
-# example because the kickstart changed) stops the self-test with exit 2, so
-# a case can't pass by testing an unbroken file.
+# and checks both the exit code and the expected FAIL message. A substitution
+# that doesn't apply (for example because the kickstart changed) stops the
+# self-test with exit 2, so a case can't pass by testing an unbroken file.
 #
 # Cases, by family:
 #   baseline  a green run of the real kickstarts
-#   x01-x08   a missing tool (exit 2), an empty folder, and a lint or
-#             extract step that fails, and a self-test that
-#             ends early, fails or passes, and no files left behind
+#   x01-x08   a missing tool (exit 2), an empty folder, a lint or extract
+#             step that fails, a self-test that ends early, fails or
+#             passes, and no files left behind
 #   m01-m22   one broken copy per main check: the header and release,
 #             ksvalidator, ShellCheck, the password expiry, HTTPS, the
 #             AppStream repo, firewall commands and duplicate lines

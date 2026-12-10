@@ -49,35 +49,40 @@
 #        servers are valid and agree with the header, and so do
 #        netcfg/get_hostname and a host name forced with netcfg/hostname;
 #      - automatic partitioning is set up, with exactly one target disk,
-#        the same disk for the boot loader, and a partman/early_command
-#        disk guard that runs no command by its path, and that, run against
-#        a fake /sys (as the user nobody when the suite runs as root, with a
-#        minimal PATH, no network where unshare works, and a time limit),
-#        stops for a missing disk, a 10 GiB disk and a disk one sector
-#        under the header's minimum, and lets a disk of that minimum
-#        through, with no command the shell reports as not found (a guard
-#        that also reads another disk's size must stop when that disk is
-#        as big as the minimum, and not for a 10 GiB one); for lab files
-#        only, that guard must also stop on any computer whose SMBIOS
-#        vendor and product name aren't a Hyper-V virtual machine's, and
-#        for ozo.rootkey=1 on the boot line with no SSH public key on the
-#        ISO; and whenever it stops, show a message on console 9, take back
-#        the answers that let partitioning run unasked, and wait for good,
-#        even if sleep or debconf-set fails; a numeric
-#        partman-auto-lvm/guided_size is at least the total of the
-#        recipe's logical volumes, and one that fills the volume group
-#        ("max", 100% or none) fails when the last volume has a maximum,
-#        because partman would ignore it; the recipe's minimum sizes fit
-#        the header's minimum disk, and guided_size its volume group; no
-#        command setting runs debconf-set or debconf-set-selections and
-#        names partman-auto/disk or grub-installer/bootdev;
+#        and the same disk for the boot loader:
+#        - a partman/early_command disk guard that lets a disk of the
+#          header's minimum size through, and stops for a missing disk, a
+#          10 GiB one, and one a sector under that minimum (a guard that
+#          also reads another disk's size must stop when that disk is as
+#          big as the minimum, and not for a 10 GiB one). It's run against
+#          a fake /sys, as nobody when the suite runs as root, with a
+#          minimal PATH, a time limit, and no network where unshare works;
+#          it may run no command by path, or one the shell can't find;
+#        - for lab files only, no preseed/early_command, which could replace
+#          the guard unseen;
+#        - for lab files only, that guard must also stop on any computer
+#          whose SMBIOS vendor and product name aren't a Hyper-V virtual
+#          machine's, and for ozo.rootkey=1 on the boot line with no SSH
+#          public key on the ISO. Whenever it stops, it must show a message
+#          with the right reason on console 9, take back the answers that
+#          let partitioning run unasked, and wait for good, even if sleep
+#          or debconf-set fails;
+#        - a numeric partman-auto-lvm/guided_size is at least the total of
+#          the recipe's logical volumes, and one that fills the volume
+#          group ("max", 100% or none) fails when the last volume has a
+#          maximum, because partman would ignore it;
+#        - the recipe's minimum sizes fit the header's minimum disk, and
+#          guided_size fits its volume group;
+#        - no command setting runs debconf-set or debconf-set-selections
+#          and names partman-auto/disk or grub-installer/bootdev;
 #      - nothing touches SSH or APT configuration except the echo writes
 #        the checks read, "mkdir -p" of sshd_config.d and a chmod (not
 #        group- or world-writable) of a file those writes made; nothing
 #        writes /etc/apt/apt.conf; paths are normalised (// and /./) first;
 #      - for lab files only, a late_command block that adds the ISO's SSH
-#        public key, if it has one, to root's authorized_keys, once
-#        root's password is expired, and fails for a damaged one; and no public key in the file itself;
+#        public key, if it has one, to root's authorized_keys after root's
+#        password is expired, logs its fingerprint, and fails for a damaged
+#        key; and no public key in the preseed itself;
 #      - SSH: openssh-server preseeded to keys-only, and a late_command
 #        drop-in with PermitRootLogin prohibit-password (its old name
 #        without-password, or no),
@@ -100,9 +105,9 @@
 # Preseeds are found by name, *.cfg in any case, including symbolic links.
 # When no folder is given, it then runs self-test.sh, which checks that the
 # suite catches broken copies of the preseed.
-# It prints a summary and exits 0 if everything passes, 1 if anything fails
-# (including the self-test, or a self-test that ends early) or no *.cfg file is found, and 2 if a required
-# tool is missing.
+# It prints a summary, and exits 0 if everything passes, 1 if anything fails
+# (including a self-test that fails or ends early) or no *.cfg file is found,
+# and 2 if a required tool is missing.
 #
 # Requirements (Debian 13): debconf (installed on every Debian system),
 # ShellCheck and Python 3:

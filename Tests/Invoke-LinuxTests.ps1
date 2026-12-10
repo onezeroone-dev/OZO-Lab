@@ -71,4 +71,5 @@ ForEach ($Name in $Suite) {
         $ExitCode = 2
     }
 }
+# Exit with the worst result
 exit $ExitCode

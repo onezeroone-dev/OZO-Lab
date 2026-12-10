@@ -20,9 +20,8 @@ inside the AD VMs keeps "AD". Next release **v2.0.0** (D6), immutable (D8).
   (D11-D15 in [DECISIONS.md](DECISIONS.md)).
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
-equivalent, 220/220; Linux `pwsh Tests/Invoke-LinuxTests.ps1`, 269 + 285. Contesta's run,
-2026-12-10: all green, and the tests sound (static 217, Linux 268 + 284; the
-last case of each Linux suite, `g50` and `l17`, came after it and passed on its own, as did three of the static tests).
+equivalent, 220/220; Linux `pwsh Tests/Invoke-LinuxTests.ps1`, 269 + 285.
+Contesta's run, 2026-12-10: all exit 0, green and sound, every case audited.
 
 ## Blocker
 
@@ -30,26 +29,16 @@ None.
 
 ## Next steps
 
-1. **Contesta, small:** the five cases added after the last audit (`g50`,
-   `l17`, three static). `l17` can't tell a maximum of 5000 from "no maximum";
-   a maximum of 2500 (expect 35538 MB) would catch both (Linny).
-2. The reviews, fixes and nested installs of 2026-12-10 are done (D22,
+1. The reviews, fixes and nested installs of 2026-12-10 are done (D22,
    LOG.md). Nothing is left to code here that's known.
-3. **Commela:** README, "The Linux installer files" ("Disks" and "First login"
-   predate D18 and D19, and "First login" lacks `-PublicKeyPath`); the
-   customizer's old name `ozo-ad-lab-customize-isos` (steps table, Release
-   contents, evaluation terms); both installer files' comments, and both
-   `run-tests.sh` headers; the exit-code table's code 2 ("or ended before
-   saying that its checks passed"); one new sentence (PaulBlart's F6): after a
-   suspected compromise, delete the VM **and all its disks**, because a
-   reinstall keeps the data disks.
-4. **Next lab rebuild** (the human): read "exists after N tries" in the DC
+2. **Next lab rebuild** (the human): read "exists after N tries" in the DC
    transcript (D14); check the client's final restart about 2 minutes after
    its first, that the task removed itself, and autologon (D15).
-5. **Lawra, before release:** the README's CDDL sentence, and Linux names
-   missing from its Trademarks list.
-6. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
-7. **Release** (global STATUS): CHANGELOG dates, `merge-release`, v2.0.0; its
+3. **Lawra, before release:** the README's CDDL sentence, Linux names missing
+   from its Trademarks list, and whether the Linux ISOs need a hand-over note
+   beside the README's Windows one.
+4. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
+5. **Release** (global STATUS): CHANGELOG dates, `merge-release`, v2.0.0; its
    SHA then goes into Implement-Prerequisites (step 2a).
 
 ## Done but unverified

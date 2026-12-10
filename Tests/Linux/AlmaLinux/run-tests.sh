@@ -38,41 +38,52 @@
 #        so it installs on BIOS and UEFI guests alike;
 #      - for lab files only (a file name or header URL starting with
 #        ozo-linux-lab-, or a first header line naming the OZO Linux Lab):
-#        the human's values pinned by file name in LAB_PINS (a lab file with
-#        no entry fails); for ozo-linux-lab-almalinux-10-vm.cfg, the static
-#        network 172.16.1.3/24, gateway 172.16.1.1 and DNS 1.1.1.1 in the
-#        header, the network line and any GRUB line in the header; the host name
-#        ozo-lab-alma10 in the header and the network line; the OS on sda
-#        only; a header "OS disk : /dev/sda, at least N GiB" no smaller than
-#        the partition layout, and a %pre --erroronfail guard that, run
-#        under sh on a fake machine (as nobody, with a minimal PATH, no
-#        network where unshare works, and a time limit), exits 0 for a
-#        Hyper-V virtual machine with an sda of N GiB, and otherwise (a
-#        missing sda, a 10 GiB one or one a sector under N GiB; any other
-#        SMBIOS vendor or product name; ozo.rootkey=1 on the boot line with
-#        no SSH public key on the ISO, or a damaged key) shows a message with
-#        the right reason on console 9 and waits for good, even if sleep fails, running no command by path and
-#        hiding no "not found"; a %post --nochroot section that adds the
-#        ISO's SSH public key, if it has one, to root's authorized_keys, after
-#        root's password is expired, logs its fingerprint, and fails for a damaged one; no public key in the file itself; every
-#        script section bash or sh, so the SSH and update checks can read
-#        it; the main %post expiring root's password and
-#        writing the sshd drop-in before any command that could fail;
-#        an sshd drop-in, read before 50-redhat.conf, with
-#        PermitRootLogin prohibit-password, PasswordAuthentication no and
-#        KbdInteractiveAuthentication no, and nothing else changing the SSH
-#        configuration; and dnf-automatic installed, enabled with
-#        dnf-automatic.timer, and configured with apply_updates = yes,
-#        upgrade_type = default and reboot = never, and nothing else
-#        changing it; the hardware clock in UTC; and, when they're
-#        installed, MariaDB bound to localhost and ZFS with its ARC capped
-#        and its module loaded at boot.
+#        - the human's values, pinned by file name in LAB_PINS (a lab file
+#          with no entry fails); for ozo-linux-lab-almalinux-10-vm.cfg, the
+#          static network 172.16.1.3/24, gateway 172.16.1.1 and DNS 1.1.1.1
+#          in the header, the network line and any GRUB line in the header,
+#          and the host name ozo-lab-alma10 in the header and the network
+#          line;
+#        - the OS on sda only, and a header "OS disk : /dev/sda, at least N
+#          GiB" no smaller than the partition layout;
+#        - a %pre --erroronfail guard that lets only a Hyper-V virtual
+#          machine with an sda of N GiB install. It's run under sh on a fake
+#          machine, as nobody, with a minimal PATH, a time limit, and no
+#          network where unshare works; it may run no command by path and
+#          hide no "not found". It must refuse a missing sda, a 10 GiB one
+#          or one a sector under N GiB; any other SMBIOS vendor or product
+#          name; a missing SSH public key when the boot line has
+#          ozo.rootkey=1; and a damaged key. To refuse, it shows a message
+#          with the right reason on console 9 and waits for good, even if
+#          sleep fails;
+#        - no other script that runs before the disks are partitioned;
+#        - a %post --nochroot section that adds the ISO's SSH public key, if
+#          it has one, to root's authorized_keys after root's password is
+#          expired, logs its fingerprint, and fails for a damaged key; and
+#          no public key in the kickstart itself;
+#        - every script section in bash or sh, so the SSH and update checks
+#          can read it;
+#        - the main %post expiring root's password and writing the sshd
+#          drop-in before any command that could fail;
+#        - an sshd drop-in, read before 50-redhat.conf, with
+#          PermitRootLogin prohibit-password, PasswordAuthentication no and
+#          KbdInteractiveAuthentication no, and nothing else changing the
+#          SSH configuration;
+#        - dnf-automatic installed, enabled with dnf-automatic.timer, and
+#          configured with apply_updates = yes, upgrade_type = default and
+#          reboot = never, and nothing else changing it;
+#        - the hardware clock in UTC; and, when they're installed, MariaDB
+#          bound to localhost and ZFS with its ARC capped and its module
+#          loaded at boot;
+#        - pinned downloads: no package installed from a URL, zfs-release
+#          checked against its SHA-256, the zfs-kmod repository's metadata
+#          signature checked, and git clones only through clone_pinned.
 # Kickstarts are found by name, *.cfg in any case, including symbolic links.
 # When no folder is given, it then runs self-test.sh, which checks that the
 # suite catches broken copies of the kickstart.
-# It prints a summary and exits 0 if everything passes, 1 if anything fails
-# (including the self-test, or a self-test that ends early) or no *.cfg file is found, and 2 if a required
-# tool is missing.
+# It prints a summary, and exits 0 if everything passes, 1 if anything fails
+# (including a self-test that fails or ends early) or no *.cfg file is found,
+# and 2 if a required tool is missing.
 #
 # Requirements (EL10): pykickstart (dnf install pykickstart) and ShellCheck
 # (from EPEL: dnf install epel-release && dnf install ShellCheck).

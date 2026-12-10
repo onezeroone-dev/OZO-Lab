@@ -2,10 +2,31 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-10 (handoff)
+
+- Agents: the consultant, Contesta, Commela, PaulBlart.
+- The human's answers built, audited and documented (entries below). PaulBlart also checked SECURITY.md. New questions are in the global STATUS.md.
+
+## 2026-12-10 (Commela: documentation pass)
+
+- Agents: Commela. Comments and prose only.
+- README: both labs introduced; "The Linux installer files" rewritten from D16, D18, D19, D22 (start, disks, first login, PaulBlart's F6 sentence); the customizer's current name; exit code 2; the test section split up. With a key, `ssh -t` changes the expired password (D19 and both headers agree; the old README text predated D19).
+- Installer headers: the customizer builds the ISOs now; Secure Boot off in both. Both `run-tests.sh` headers: the lab-only checks split into bullets.
+- "Installing the VMs" is now "Installing the Windows VMs"; nothing linked to it.
+- Static 220/220 on 7 and 5.1; Linux 269 + 285; all exit 0 (not a Contesta run).
+
+## 2026-12-10 (Contesta: the last five cases; green and sound)
+
+- Agents: the consultant (`l17`'s new maximum of 2500), Contesta (run and audit). Static 220/220 on 7 and 5.1; Linux 269 + 285; all exit 0.
+- **Mutants killed, `wsl` stand-in (2 tests):** W01 no alias; W02 alias to the real `wsl.exe`; W03 function renamed; W05 `--list` not recognised. W07, the runner calling `wsl`: 33/33 pass without starting the real WSL, as meant.
+- **Killed, Share root permissions:** D01 section emptied; D02 other root; D03 second root; D04 other group; D05 second group; D06 no groups; D07 second entry; D08 section renamed; D09, D10 `DFSNRoots`, `Identities` misspelled. D11, an unknown extra property, survived: fine.
+- **Killed by `g50` (`kscheck.py`):** G01 (X24) a guard with no loop counts as ended; G02 it's run unchanged; G03 check only if there's a loop; G04 check removed; G05 only a timeout counts. G06, G07 (an `until` loop with an `exit 1` accepted) survived: fine, the check is only stricter than it must be.
+- **Killed by `l17` (`pscheck.py`):** P01 (L16) maximum read as none, which the old `l17` passed; P02 growth ignored; P03 priority used; P04 `min` for `max`; P07 growth replaces the rest; P08 left out; P09 added to the minimum; P11 average; P12 never grows; P13 group is its minimums. P05, P06, P10 survived: equivalent for any sensible recipe.
+
 ## 2026-12-10 (the whole session: review, fixes, nested installs, audits)
 
 - Agents: the consultant, PaulBlart, Linny, Pshelly, Contesta.
-- PaulBlart on D18 and D19: nothing critical or high. F1, F4 and F5 fixed (D22); F6 is a README sentence (STATUS step 3). F2, F3 and I4 concern the mail relay: the Debian hands-off plan in OZO-Lab-Customize-ISOs.
+- PaulBlart on D18 and D19: nothing critical or high. F1, F4 and F5 fixed (D22); F6 is a README sentence (STATUS step 2). F2, F3 and I4 concern the mail relay: the Debian hands-off plan in OZO-Lab-Customize-ISOs.
 - During Contesta's first audit a mutation script overwrote a file in the installed Pester module; repaired and checked (claude/knowledge/powershell-pitfalls.md).
 
 ## 2026-12-10 (Contesta's re-run and audit: green and sound)

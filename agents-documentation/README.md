@@ -1,6 +1,6 @@
-# Agent documentation: OZO AD Lab
+# Agent documentation: OZO Lab
 
-The resource repo for the One Zero One AD Lab: the unattended-install answer files (`Builds/{Server,Client}/Autounattend.xml`), the first-boot PowerShell scripts that turn a fresh Windows Server 2025 into the `contoso.com` domain controller (AD DS, DNS, DHCP, DFS, a share) and join a Windows 11 client to it, the directory configuration (`ozo-ad-lab-configuration.json`: OUs, groups, users, delegations, GPOs), WSIM catalogs, and the write-up's images. Its GitHub release is downloaded by OZO-AD-Lab-Implement-Customization-Prerequisites and baked into the ISOs by OZO-AD-Lab-Customize-ISOs. It's what builds the human's live test lab (see `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`).
+The resource repo for the One Zero One (OZO) Lab. For the Active Directory lab: the unattended-install answer files (`Builds/{Windows Server,Windows Client}/Autounattend.xml`), the first-boot PowerShell scripts that turn a fresh Windows Server 2025 into the `contoso.com` domain controller (AD DS, DNS, DHCP, DFS, a share) and join a Windows 11 client to it, and the directory configuration (`ozo-ad-lab-configuration.json`: OUs, groups, users, delegations, GPOs). For the Linux lab: the AlmaLinux kickstart and the Debian preseed (`Builds/AlmaLinux`, `Builds/Debian`). Also the write-up's images. Its GitHub release is downloaded by OZO-Lab-Implement-Prerequisites and built into the ISOs by OZO-Lab-Customize-ISOs. It's what builds the human's live test lab (see `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`).
 
 These files carry project state between sessions. They're written for an
 agent, but they're readable by the operator. They're maintained by the
@@ -25,7 +25,7 @@ Approved plans are kept in [plans/](plans/), named
 - [../SECURITY.md](../SECURITY.md): how to report a vulnerability, and the accepted risks.
 - `../Builds/Windows Server/` and `../Builds/Windows Client/`: answer files and the `OZO AD Lab` folder copied to `C:\ProgramData\OZO AD Lab` during setup.
 - `../Media/`: write-up images, including the architecture diagram (`ozo-lab-architecture.odg` source and `.jpg` export; `ozo-ad-lab-files.jpg` still awaits the human's replacement screenshot).
-- Sibling repos (all in `~/Git/Orchestrator/`): OZO-Lab-Implement-Prerequisites (downloads this release), OZO-AD-Lab-Customize-ISOs, OZO-Lab-Create-VMs.
+- Sibling repos (all in `~/Git/Orchestrator/`): OZO-Lab-Implement-Prerequisites (downloads this release), OZO-Lab-Customize-ISOs, OZO-Lab-Create-VMs.
 - Lab notes shared across projects: `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` (the lab as built 2026-09-28, credentials policy, cold-start pitfalls).
 
 ## Contributors
@@ -43,3 +43,4 @@ list, so keep it accurate and don't remove past contributors.
 - Contesta: test audit and independent runs; static suite audit, green and sound (2026-12-05); D13-D15 mutation audit (2026-12-08)
 - Lawra: licensing and Microsoft media review; licence and terms wording, SECURITY.md (2026-12-05)
 - Linny, Pshelly, Commela, PaulBlart, Contesta (2026-12-09): the Linux lab's kickstart and preseed, their suites and wrapper, docs, security review, official run
+- Linny, Pshelly, PaulBlart, Contesta, Commela, Claude (consultant) (2026-12-10): the Linux installers' security fixes and nested installs, raised pins and new tests, security review, audits, documentation pass, coordination

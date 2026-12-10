@@ -1,43 +1,46 @@
 # OZO Lab
 
 ## Description
-This repository holds the build files for the One Zero One (OZO) Lab: a disposable Active Directory test lab with two Hyper-V virtual machines (VMs), a domain controller (`dc.contoso.com`) and a Windows 11 client. The files are Windows Setup answer files and PowerShell scripts. They're copied onto two custom installer ISOs, which then build each VM without anyone at the keyboard.
+This repository holds the build files for the One Zero One (OZO) Lab: disposable Hyper-V virtual machines (VMs) to learn on and test against. There are two labs, and you can build either or both:
 
-The repository also holds installer files for two Linux VMs, the OZO Linux Lab. No OZO Lab tool uses them yet; see [The Linux installer files](#the-linux-installer-files).
+- **The Active Directory lab** has a domain controller (`dc.contoso.com`) and a Windows 11 client. Its files are Windows Setup answer files and PowerShell scripts.
+- **The Linux lab** has an AlmaLinux VM and a Debian VM. Its files are the answer files for their installers; see [The Linux installer files](#the-linux-installer-files).
 
-The lab is for anyone who wants a real Active Directory domain to learn on or test against, on a single Windows computer with Hyper-V. The [OZO Lab series](https://onezeroone.dev/ozo-lab-part-i-introduction/) explains it step by step.
+The files are copied onto custom installer ISOs (disc images), which then build each VM without anyone at the keyboard, apart from one key press to start each Windows VM.
+
+The lab is for anyone who wants a real Active Directory domain, or Linux servers, on a single Windows computer with Hyper-V. The [OZO Lab series](https://onezeroone.dev/ozo-lab-part-i-introduction/) explains it step by step.
 
 You don't usually download this repository yourself: `ozo-lab-implement-prerequisites -Customization` downloads the release it was tested with and checks it. This README describes what the release contains, what the builds do, and what to expect while the VMs install.
 
 This repository was named `OZO-AD-Lab` until December 2026. Version 2.0.0 is the first release under the new name; if you have a lab built from a 1.x release, see [Upgrading from a 1.x lab](#upgrading-from-a-1x-lab).
 
 ## Security warning
-The lab's passwords are published on purpose. Use the lab only on an isolated, disposable network: never connect its switch to your LAN or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
+The lab's passwords are published on purpose. Use the lab only on an isolated, disposable network: never connect its switch to your local network (LAN) or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
 
-Lab VMs can reach your local network through NAT. Windows NAT (WinNAT) forwards their traffic to any address the host can reach, including other machines on your LAN, and that traffic arrives with the host's IP address. A machine on your LAN therefore can't tell lab traffic from the host's own, so firewall rules or SSH `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
+Lab VMs can reach your LAN through network address translation (NAT). Windows NAT (WinNAT) forwards their traffic to any address the host can reach, including other machines on your LAN, and that traffic arrives with the host's IP address. A machine on your LAN therefore can't tell lab traffic from the host's own, so firewall rules or Secure Shell (SSH) `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
 
 Some settings make the lab easy to use and are unsafe anywhere else:
 
-- **Windows Firewall is off and Remote Desktop is on** in both VMs. The firewall is off for every network profile.
-- **The custom ISOs erase the first disk without asking.** Windows Setup wipes disk 0 and installs on it. Boot the ISOs only in the lab VMs, never on a physical computer.
+- **Windows Firewall is off and Remote Desktop is on** in both Windows VMs. The firewall is off for every network profile.
+- **The custom ISOs erase the first disk without asking.** Boot the ISOs only in the lab VMs, never on a physical computer. The Linux installers refuse any computer that isn't a Hyper-V VM; Windows Setup doesn't.
 - **Windows Setup's licence page is skipped** by the answer files, which accept Microsoft's licence terms for you; see [License](#license).
 
-The lab's accounts and passwords are listed on the series' [Architecture page](https://onezeroone.dev/ozo-lab-part-i-architecture/).
+The Active Directory lab's accounts and passwords are listed on the series' [Architecture page](https://onezeroone.dev/ozo-lab-part-i-architecture/).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Where this release fits
-Building the lab takes these steps. Each one has its own tool and its own page in the series.
+Building a lab takes these steps. Each one has its own tool and its own page in the series.
 
 |Step|Tool|Series page|
 |----|----|-----------|
 |1. Prepare a host to build the ISOs; this downloads this release to `C:\ozo-lab`|`ozo-lab-implement-prerequisites -Customization`|[Part II: Customization Prerequisites](https://onezeroone.dev/ozo-lab-part-ii-customization-prerequisites/)|
-|2. Build the two custom ISOs from this release and the Windows evaluation ISOs|`ozo-ad-lab-customize-isos`|[Part II: Customize the Installer ISOs](https://onezeroone.dev/ozo-lab-part-ii-customize-the-installer-isos/)|
+|2. Build the custom ISOs from this release and the original installer ISOs|`ozo-lab-customize-isos`|[Part II: Customize the Installer ISOs](https://onezeroone.dev/ozo-lab-part-ii-customize-the-installer-isos/)|
 |3. Prepare a host to run the lab|`ozo-lab-implement-prerequisites -Installation`|[Part III: Installation Prerequisites](https://onezeroone.dev/ozo-lab-part-iii-installation-prerequisites/)|
-|4. Create the two VMs|`ozo-lab-create-vms -AD`|[Part III: Create the Virtual Machines](https://onezeroone.dev/ozo-lab-part-iii-create-the-virtual-machines/)|
+|4. Create the VMs|`ozo-lab-create-vms`|[Part III: Create the Virtual Machines](https://onezeroone.dev/ozo-lab-part-iii-create-the-virtual-machines/)|
 |5. Start the VMs and let them install|This release, on the ISOs|[Part III: Install the VMs](https://onezeroone.dev/ozo-lab-part-iii-install-the-vms/)|
 
-Steps 1 and 2 can be done once, by one person, who then hands the two custom ISOs to whoever does steps 3 to 5 in the same organisation.
+Steps 1 and 2 can be done once, by one person, who then hands the custom ISOs to whoever does steps 3 to 5 in the same organisation. For steps 2 and 4, add `-AD` for only the Active Directory lab, or `-Linux` for only the Linux lab. The series pages cover the Active Directory lab.
 
 ## Release contents
 |Path|What it is|
@@ -51,7 +54,7 @@ Steps 1 and 2 can be done once, by one person, who then hands the two custom ISO
 |`Builds/Windows Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts, then once more after that startup if it joined.|
 |`Builds/AlmaLinux/ozo-linux-lab-almalinux-10-vm.cfg`|The kickstart (installer answer file) for the Linux lab's AlmaLinux 10 VM.|
 |`Builds/Debian/ozo-linux-lab-debian-13-vm.cfg`|The preseed (installer answer file) for the Linux lab's Debian 13 VM.|
-|`ISO`, `WIM`|Empty working folders that `ozo-ad-lab-customize-isos` uses while it builds the ISOs. `ozo-lab-implement-prerequisites` adds a `Mount` folder beside them.|
+|`ISO`, `WIM`|Working folders, empty in the release. `ozo-lab-implement-prerequisites` downloads the original installer ISOs to `ISO`, and adds a `Mount` folder; `ozo-lab-customize-isos` uses all three to build the custom ISOs.|
 |`Media`|Diagrams and screenshots of the lab.|
 |`Tests`|Static tests for the build files, with the Linux ones in `Tests/Linux`; see [Running the tests](#running-the-tests). The release archive leaves this folder out.|
 |`SECURITY.md`|How to report a security problem, and the risks the lab accepts by design.|
@@ -124,14 +127,44 @@ The client sets three policies for every account that signs in later, so a new l
 - no Microsoft Edge first-run pages.
 
 ## The Linux installer files
-`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. `ozo-lab-customize-isos` builds them into custom Linux ISOs. That script has been unit-tested, but nobody has started a VM from one of its Linux ISOs yet.
+`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. `ozo-lab-customize-isos` builds each file into a custom ISO, and `ozo-lab-create-vms -Linux` creates the VMs. The files have been tested in nested VMs, but nobody has installed a Hyper-V VM from the custom ISOs yet.
 
 Each VM gets a static address, so it doesn't need the domain controller. It also gets automatic updates that never restart it, and test tools that include MariaDB (listening on the VM itself only) and OpenZFS. The header of each file lists what it installs, the VM it expects, and known pitfalls.
 
-- **Disks:** each file erases `/dev/sda`. It stops before writing anything if that disk is missing or too small (under 70 GiB for AlmaLinux, or 36 GiB for Debian), and leaves the VM's other disks alone.
-- **First login:** root has the published password `password`, which the install expires. SSH accepts root by key only, and refuses even a key until the password is changed. So log in first at the Hyper-V console, change the password, and then add your public key to `/root/.ssh/authorized_keys`.
+### Starting the install
+Each ISO shows a menu with one entry, and starts the install after 60 seconds, or at once if you press Enter. The install then runs by itself.
 
-## Installing the VMs
+### Disks
+Each install erases the VM's first disk, `/dev/sda`, without asking, and leaves the VM's other disks alone. Before it writes anything, it stops if:
+
+- the computer isn't a Hyper-V VM;
+- the first disk is missing or too small (under 70 GiB for AlmaLinux, or 36 GiB for Debian);
+- the ISO should hold an SSH public key, but the key is missing or, on AlmaLinux, damaged.
+
+It then shows the reason and waits until you turn the VM off. On Debian, a damaged key stops the install near its end instead, with an error message.
+
+The install can't tell one Hyper-V VM from another, so attach each ISO only to the VM it's for.
+
+If you suspect that someone has broken into a Linux VM, delete the VM **and all its disks**. Reinstalling isn't enough, because it keeps the data disks.
+
+### First login
+The `root` account has the published password `password`. It expires during the install, so you must choose a new one the first time you log in. SSH (Secure Shell) accepts `root` by key only, never by password. How you log in first depends on the ISO:
+
+- **The ISO was built with your SSH public key** (`ozo-lab-customize-isos -PublicKeyPath`). Connect with `ssh -t`; the `-t` gives you the terminal that the password change needs. It asks for a new password, but not the old one, and then disconnects. Log in again to use the VM.
+
+  ```powershell
+  # The AlmaLinux VM
+  ssh -t root@172.16.1.3
+
+  # The Debian VM
+  ssh -t root@172.16.1.4
+  ```
+
+- **The ISO was built without a key.** Log in at the VM's console in Hyper-V and change the password. Then, still at the console, add your public key to `/root/.ssh/authorized_keys`.
+
+Don't hand out an ISO built with your key, because the key controls every VM installed from it. [Add an SSH key to the Linux ISOs](https://github.com/onezeroone-dev/OZO-Lab-Customize-ISOs#add-an-ssh-key-to-the-linux-isos) says more.
+
+## Installing the Windows VMs
 ### Start order
 Start the domain controller first, or start both VMs together. The client waits up to 45 minutes for the domain controller to answer, so it doesn't matter which one finishes installing first.
 
@@ -183,10 +216,10 @@ Releases before 2.0.0 included two Windows System Image Manager (Windows SIM) ca
 ## Upgrading from a 1.x lab
 Version 2.0.0 changes so much that a lab built from a 1.x release may need to start from the beginning. In particular:
 
-- The tools that use this release have new names: `ozo-lab-implement-prerequisites` replaces both earlier prerequisites scripts, and `ozo-lab-create-vms -AD` replaces `ozo-ad-lab-create-vms`.
+- The tools that use this release have new names: `ozo-lab-implement-prerequisites` replaces both earlier prerequisites scripts, `ozo-lab-customize-isos` replaces `ozo-ad-lab-customize-isos`, and `ozo-lab-create-vms -AD` replaces `ozo-ad-lab-create-vms`.
 - The release is extracted to `C:\ozo-lab`, not `C:\ozo-ad-lab`.
 - The lab switch is named `OZO Lab NAT`. A host with the earlier `OZO AD Lab NAT` switch keeps working, because the new scripts find and use it.
-- Both custom ISOs must be rebuilt from this release to get its fixes. VMs built from 1.x ISOs don't change; rebuild them to get the new behaviour.
+- The custom ISOs must be rebuilt from this release to get its fixes. VMs built from 1.x ISOs don't change; rebuild them to get the new behaviour.
 
 ## Running the tests
 There are two sets of tests, for the Windows and the Linux build files. Both are static: they check the files without installing anything, and don't need Hyper-V, a lab VM or a network.
@@ -199,7 +232,14 @@ pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-Tests.ps1
 ```
 
-The test script exits with `0` only when the whole run passed. Otherwise it exits with the number of failed tests, test files and setup blocks (at least `1`), so a test file that fails to load also fails the run. It writes a warning for each skipped test, with the reason given to `Set-ItResult -Skipped -Because` when there is one; skipped tests don't change the exit code. Add `-Output Detailed` to list every test. If Pester 5.5 or later or PSScriptAnalyzer isn't installed, the run fails rather than skipping tests. To install them, run `Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck` and `Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`; `-Force` installs Pester beside the Pester 3.4.0 that ships with Windows.
+Add `-Output Detailed` to list every test. The test script exits with `0` only when the whole run passed. Otherwise it exits with the number of failed tests, test files and setup blocks (at least `1`), so a test file that fails to load also fails the run. Skipped tests don't change the exit code, but the script writes a warning for each one, with the reason when there is one.
+
+If Pester 5.5 or later or PSScriptAnalyzer isn't installed, the run fails. To install them, run the commands below; `-Force` installs Pester beside the Pester 3.4.0 that ships with Windows.
+
+```powershell
+Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck
+Install-Module -Name PSScriptAnalyzer -Scope CurrentUser
+```
 
 ### The Linux installer files' tests
 These tests check the kickstart and the preseed, then run a self-test that breaks copies of them and confirms that the checks notice. They run in two Windows Subsystem for Linux (WSL) distributions, `AlmaLinux-10` and `Debian`. Install each with `wsl --install <name>`, and then, as root, the packages its tests need.
@@ -223,13 +263,13 @@ Then, from the repository root, run:
 pwsh -NoProfile -File .\Tests\Invoke-LinuxTests.ps1
 ```
 
-In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. The script exits with one of these codes:
+In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. A run of both takes about 20 minutes. The script exits with one of these codes:
 
 |Exit code|Meaning|
 |---------|-------|
 |0|Every suite passed.|
 |1|A suite failed.|
-|2|A suite couldn't run, for example because WSL, a distribution or a package it needs is missing.|
+|2|A suite couldn't run, for example because WSL, a distribution or a package it needs is missing, or a suite ended before saying that its checks passed.|
 
 ### What the tests can't show
 The tests can't show how the builds behave in a real VM; only building the lab does that.
@@ -246,7 +286,7 @@ The Windows installation media and evaluation software that the lab is built fro
 
 The answer files accept Microsoft's licence terms during Windows Setup (`AcceptEula` and `HideEULAPage`), so Setup doesn't show them. By installing the lab VMs, you accept those terms. To read them in an installed VM, run `winver` and select *Microsoft Software License Terms*.
 
-The custom ISOs contain Microsoft's evaluation software, so the same terms apply to them. Hand them only to people building the lab for the same organisation as you; anyone else should download the evaluation ISOs and build their own. Don't publish them, and see the [ozo-ad-lab-customize-isos README](https://github.com/onezeroone-dev/OZO-AD-Lab-Customize-ISOs#hand-over-the-custom-isos) before you hand them to anyone.
+The custom Windows ISOs contain Microsoft's evaluation software, so the same terms apply to them. Hand them only to people building the lab for the same organisation as you; anyone else should download the evaluation ISOs and build their own. Don't publish them, and see [Hand over the custom ISOs](https://github.com/onezeroone-dev/OZO-Lab-Customize-ISOs#hand-over-the-custom-isos) in the `ozo-lab-customize-isos` README before you hand them to anyone.
 
 The Linux VMs install OpenZFS, which is licensed under the Common Development and Distribution License (CDDL), and the Linux kernel, which is licensed under the GNU General Public License, version 2. The two licences are generally considered incompatible within one binary, so the installed VM builds or installs the ZFS module separately. Before you share a disk image or export of an installed VM, check what these licences require.
 
@@ -258,4 +298,4 @@ Contoso is a fictitious company that Microsoft uses in its documentation. The la
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.
 
-This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, the static tests, and the Linux installer files and their tests), PaulBlart (security review), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
+This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, the static tests, and the Linux installer files and their tests), PaulBlart (security reviews), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
