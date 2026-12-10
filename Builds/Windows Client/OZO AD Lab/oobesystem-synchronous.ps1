@@ -14,8 +14,8 @@ Param ()
 
 # Set the pinned PowerShell Gallery versions; bump them deliberately and test, never float
 $GalleryModules = [Ordered]@{
-    "OZO"       = "1.8.0"
-    "OZOLogger" = "1.2.0"
+    "OZO"       = "1.9.1"
+    "OZOLogger" = "1.2.1"
 }
 $GalleryScripts = [Ordered]@{
     "ozo-windows-event-log-provider-setup" = "1.0.1"

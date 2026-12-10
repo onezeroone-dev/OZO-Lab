@@ -25,14 +25,14 @@ $GalleryModules = [Ordered]@{
     "DSACL"        = "1.0.0"
     "ImportExcel"  = "7.8.10"
     "NTFSSecurity" = "4.2.6"
-    "OZO"          = "1.8.0"
-    "OZOAD"        = "1.0.0"
-    "OZOFiles"     = "1.1.0"
-    "OZOLogger"    = "1.2.0"
+    "OZO"          = "1.9.1"
+    "OZOAD"        = "1.1.1"
+    "OZOFiles"     = "1.2.0"
+    "OZOLogger"    = "1.2.1"
 }
 $GalleryScripts = [Ordered]@{
-    "ozo-ad-manage-delegations"            = "0.0.1"
-    "ozo-ad-manage-directory-objects"      = "0.0.1"
+    "ozo-ad-manage-delegations"            = "1.0.0"
+    "ozo-ad-manage-directory-objects"      = "1.0.0"
     "ozo-windows-event-log-provider-setup" = "1.0.1"
 }
 # Set the code-signing certificates allowed to sign the scripts this build runs; subject and issuer must both match

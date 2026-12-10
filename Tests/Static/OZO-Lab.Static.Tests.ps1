@@ -708,6 +708,29 @@ Describe "Both builds" {
             (Get-TestPinTable -Ast $ClientAst -VariableName $Shared[0]).Keys | Should -Contain $Shared[1]
         }
     }
+    It "pin every Gallery module that the pinned scripts require, at that version or later, in the <_> build" -ForEach @("Server", "Client") {
+        $Ast = If ($_ -eq "Server") { $ServerAst } Else { $ClientAst }
+        $Modules = Get-TestPinTable -Ast $Ast -VariableName "GalleryModules"
+        $Scripts = Get-TestPinTable -Ast $Ast -VariableName "GalleryScripts"
+        # Each pinned script's Gallery modules and minimum versions, copied from the #Requires lines of that exact release; the build installs no dependencies, so a missing or older module breaks the script
+        # The modules that come with Windows (ActiveDirectory, DFSN, DFSR, GroupPolicy) aren't listed. When raising a script's pin, read the new release's #Requires lines and replace its entry here
+        $Requirements = @{
+            "ozo-ad-manage-delegations 1.0.0"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1" }
+            "ozo-ad-manage-directory-objects 1.0.0"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOLogger" = "1.2.1" }
+            "ozo-windows-event-log-provider-setup 1.0.1" = @{}
+        }
+        $Scripts | Should -Not -BeNullOrEmpty
+        $Modules | Should -Not -BeNullOrEmpty
+        ForEach ($Name in $Scripts.Keys) {
+            $Release = $Name + " " + $Scripts[$Name]
+            # A script pin raised without updating the table fails here
+            $Requirements.Keys | Should -Contain $Release -Because "this test must list the modules that each pinned release requires"
+            ForEach ($Module in $Requirements[$Release].Keys) {
+                $Modules.Keys | Should -Contain $Module -Because ($Release + " requires it")
+                [Version]$Modules[$Module] | Should -BeGreaterOrEqual ([Version]$Requirements[$Release][$Module]) -Because ($Release + " requires at least that version of " + $Module)
+            }
+        }
+    }
     It "remove unpinned versions of the pinned modules with Uninstall-Module, after installing the pinned scripts (M2 item 2), in the <_> build" -ForEach @("Server", "Client") {
         $Ast = If ($_ -eq "Server") { $ServerAst } Else { $ClientAst }
         $Function = $Ast.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Remove-OZOLabUnpinnedModule" }, $true)

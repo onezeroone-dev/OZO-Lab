@@ -96,12 +96,12 @@ Everything installed from the PowerShell Gallery is pinned to an exact version. 
 |DSACL|1.0.0|Domain controller|
 |ImportExcel|7.8.10|Domain controller|
 |NTFSSecurity|4.2.6|Domain controller|
-|OZO|1.8.0|Both|
-|OZOAD|1.0.0|Domain controller|
-|OZOFiles|1.1.0|Domain controller|
-|OZOLogger|1.2.0|Both|
-|ozo-ad-manage-delegations|0.0.1|Domain controller|
-|ozo-ad-manage-directory-objects|0.0.1|Domain controller|
+|OZO|1.9.1|Both|
+|OZOAD|1.1.1|Domain controller|
+|OZOFiles|1.2.0|Domain controller|
+|OZOLogger|1.2.1|Both|
+|ozo-ad-manage-delegations|1.0.0|Domain controller|
+|ozo-ad-manage-directory-objects|1.0.0|Domain controller|
 |ozo-windows-event-log-provider-setup|1.0.1|Both|
 
 ## What the client build does
@@ -124,7 +124,7 @@ The client sets three policies for every account that signs in later, so a new l
 - no Microsoft Edge first-run pages.
 
 ## The Linux installer files
-`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. They're meant to be built into custom Linux ISOs. No OZO Lab tool builds those ISOs yet, so the files aren't ready to use.
+`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. `ozo-lab-customize-isos` builds them into custom Linux ISOs. That script has been unit-tested, but nobody has started a VM from one of its Linux ISOs yet.
 
 Each VM gets a static address, so it doesn't need the domain controller. It also gets automatic updates that never restart it, and test tools that include MariaDB (listening on the VM itself only) and OpenZFS. The header of each file lists what it installs, the VM it expects, and known pitfalls.
 
@@ -155,12 +155,16 @@ Add-Computer -DomainName contoso.com -Credential CONTOSO\Administrator -Restart
 After the client restarts, the sign-in screen offers the local Administrator account, which Windows Setup used to build it. Choose **Other user** instead, and sign in as `CONTOSO\Administrator` or as one of the lab users.
 
 ### Adding the lab's users, groups and delegations
-The builds create the domain, but not the lab's users, groups and delegations. To add them, sign in to the domain controller as `CONTOSO\Administrator` and run, in an elevated PowerShell session:
+The builds create the domain, but not the lab's users, groups and delegations. To add them, sign in to the domain controller as `CONTOSO\Administrator` and run, in an elevated Windows PowerShell 5.1 session (`powershell.exe`):
 
 ```powershell
 ozo-ad-manage-directory-objects.ps1 -Configuration "C:\ProgramData\OZO AD Lab\ozo-ad-lab-configuration.json"
 ozo-ad-manage-delegations.ps1 -Configuration "C:\ProgramData\OZO AD Lab\ozo-ad-lab-configuration.json"
 ```
+
+Neither script runs in PowerShell 7. Each one exits with code `1` if anything fails.
+
+Each lab user's title, division and employee ID in the configuration are written to Active Directory, where other accounts in the domain may be able to read them. If you edit the configuration, leave out anything you don't want there.
 
 [Part III: Install the VMs](https://onezeroone.dev/ozo-lab-part-iii-install-the-vms/) describes this step.
 

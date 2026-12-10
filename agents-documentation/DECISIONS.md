@@ -25,6 +25,8 @@ supersedes the old one, and note that in the old entry.
 
 ## D4: Exact Gallery pins inside the VMs, with OZO 1.8.0 (2026-12-05)
 
+*The versions are superseded by D21; the method stands.*
+
 - **Decision:** Every Gallery install in the VMs uses `-RequiredVersion` and `-Repository PSGallery` (the NuGet provider by version only). NTFSSecurity stays at 4.2.6, because 5.0.0 (published 2026-11-12) hasn't been reviewed. OZO is pinned to 1.8.0.
 - **Why:** PaulBlart M2: unpinned installs run as admin at build time. The human published and signed OZO 1.8.0 on 2026-12-05.
 - **Revisit if:** an OZO module is released (bump the tables and rebuild the ISOs), or someone reviews NTFSSecurity 5.x.
@@ -130,4 +132,13 @@ supersedes the old one, and note that in the old entry.
 
 - **Decision (the human):** `All GPO Delegates` no longer controls the two default domain policies, because that amounts to control of the domain. The lab users' passwords never expire, because the lab is disposable (needs `ozo-ad-manage-directory-objects` 1.0.0; 0.0.1 ignores the setting). 13 copy-and-paste slips in the OU delegations are fixed.
 - **Built** by the OZO Systems Automation session: 163/163 static tests on 7 and 5.1. Contesta hasn't audited the 9 new ones.
-- **Also decided:** every OZO Lab repo uses the newest Gallery versions of the OZO modules and scripts (the global `PINS.md`). Not built yet.
+- **Also decided:** every OZO Lab repo uses the newest Gallery versions of the OZO modules and scripts (the global `PINS.md`). Not built yet. (Built in D21.)
+
+## D21: Newest OZO modules and AD scripts pinned (2026-12-10)
+
+- **Decision (the human):** OZO 1.9.1, OZOAD 1.1.1, OZOFiles 1.2.0, OZOLogger 1.2.1, and both AD scripts 1.0.0. NTFSSecurity stays at 4.2.6 until 5.0.0 is reviewed. Supersedes D4's versions and D13's OZOLogger update.
+- **Why:** D20's non-expiring passwords need `ozo-ad-manage-directory-objects` 1.0.0, and the 1.0.0 scripts refuse older OZO modules, so modules and scripts go up together.
+- **Effects:** both scripts run only in Windows PowerShell 5.1 and exit 1 on any failure; users' Title, Division and EmployeeID are now written to AD.
+- **D20's 13 delegation slips, in detail:** all 7 "Service Accounts" entries named the department's People group and OU; 6 of the 7 "Servers" entries named `Administration Servers Delegates`, giving it control of every department's servers. All fixed in 2431ce9.
+- **Guard:** a static test lists the Gallery modules each pinned script release requires, and fails if one isn't pinned high enough or a script pin is raised without updating the list.
+- **Revisit if:** any OZO module or AD script is released; bump and rebuild the ISOs.

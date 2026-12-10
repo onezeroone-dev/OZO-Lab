@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-10 (pins)
+
+- Agents: the consultant, Pshelly.
+- D21: every pin raised; both AD scripts' Gallery packages checked (signatures valid, signer on the allow-list). New static test: each module a pinned script requires is pinned high enough. 165/165 on 7 and 5.1. Mutants, all killed: old OZOAD, missing OZOFiles, script pin raised alone.
+
 ## 2026-12-09 (Linux guards and the ISO's SSH key)
 
 - Agents: Linny.

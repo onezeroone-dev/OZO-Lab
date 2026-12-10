@@ -16,15 +16,19 @@
 |2026-Dec-08|2.0.0|Changed: OZOLogger is pinned to 1.2.0 on both machines.|
 |2026-Dec-08|2.0.0|Fixed: the domain controller's second stage waits for SYSVOL, restarts the DFS Namespace service once and retries creating `\\contoso.com\Share` every 30 seconds for up to 20 minutes; a fresh build failed with `One or more parameter values passed to the method were invalid` because the service wasn't ready to accept domain roots yet.|
 |2026-Dec-08|2.0.0|Changed: a client that joined the domain restarts once more after the restart at the end of its build (about three minutes after it starts again), so the domain join and Group Policy settle before first use.|
-|2026-Dec-09|2.0.0|Added: installer files for the OZO Linux Lab, which moved here from the OZO Kickstart Library and the OZO Preseed Library: a kickstart for an AlmaLinux 10 VM in `Builds/AlmaLinux`, and a preseed for a Debian 13 VM in `Builds/Debian`. They're meant to be built into custom ISOs, and no OZO Lab tool builds those yet.|
+|2026-Dec-09|2.0.0|Added: installer files for the OZO Linux Lab, which moved here from the OZO Kickstart Library and the OZO Preseed Library: a kickstart for an AlmaLinux 10 VM in `Builds/AlmaLinux`, and a preseed for a Debian 13 VM in `Builds/Debian`. `ozo-lab-customize-isos` builds them into custom ISOs.|
 |2026-Dec-09|2.0.0|Added: tests for the Linux installer files, in `Tests/Linux`; run them with `Tests/Invoke-LinuxTests.ps1`, which needs the Windows Subsystem for Linux (WSL).|
 |2026-Dec-09|2.0.0|Changed: the Windows build folders are renamed, from `Builds/Client` to `Builds/Windows Client` and from `Builds/Server` to `Builds/Windows Server`.|
 |2026-Dec-09|2.0.0|Changed: the Linux lab's installer files install only on a Hyper-V virtual machine, and can't be told to skip that check. When they refuse a computer or its disk, they show a plain message saying why, that nothing was written and to turn the computer off, and wait.|
 |2026-Dec-09|2.0.0|Added: the Linux lab's installer files add an SSH public key for root, if the ISO they're built into holds one, and stop the install if that key is damaged or missing.|
+|2026-Dec-10|2.0.0|Changed: the lab's configuration no longer lets the `All GPO Delegates` group control the two default domain policies, because that amounts to control of the domain.|
+|2026-Dec-10|2.0.0|Changed: the lab users' passwords never expire.|
+|2026-Dec-10|2.0.0|Fixed: 13 of the lab configuration's OU delegations named the wrong group or OU. The seven for service accounts applied to each department's people instead, and six of the seven for servers gave the `Administration Servers Delegates` group control of the other departments' servers.|
+|2026-Dec-10|2.0.0|Changed: the pinned versions are raised to OZO 1.9.1 and OZOLogger 1.2.1 on both machines, and to OZOAD 1.1.1, OZOFiles 1.2.0, `ozo-ad-manage-delegations` 1.0.0 and `ozo-ad-manage-directory-objects` 1.0.0 on the domain controller. Both scripts run only in Windows PowerShell 5.1, and exit with code `1` if anything fails.|
+|2026-Dec-10|2.0.0|Changed: the lab users' titles, divisions and employee IDs in the configuration, which were ignored, are now written to Active Directory.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|
 |2025-Feb-22|0.0.3|Added Linux automation scripts.|
 |2025-Feb-16|0.0.2|Removed unused assets.|
 |2025-Feb-16|0.0.1|Testing release.|
-|2026-Dec-10|2.0.0|Changed: in the Active Directory lab's configuration, the `All GPO Delegates` group no longer controls the two default domain policies, and the lab users' passwords never expire. Fixed: 13 OU delegations that named the wrong group or OU.|
