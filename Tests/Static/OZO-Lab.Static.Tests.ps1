@@ -1016,6 +1016,44 @@ Describe "Directory configuration JSON" {
         @($Json.ADUsers | Group-Object -Property SamAccountName | Where-Object { $_.Count -gt 1 }) | Should -BeNullOrEmpty
         @($Json.ADOrganizationalUnits | Group-Object -Property { $_.Name + "," + $_.Path } | Where-Object { $_.Count -gt 1 }) | Should -BeNullOrEmpty
     }
+    It "delegates every <Kind> OU, for all departments and for each one, to its own group" -ForEach @(
+        @{ Kind = "Groups";           Permission = "FullControlGroups" }
+        @{ Kind = "People";           Permission = "FullControlUsers" }
+        @{ Kind = "Servers";          Permission = "FullControlComputers" }
+        @{ Kind = "Service Accounts"; Permission = "FullControlUsers" }
+        @{ Kind = "Workstations";     Permission = "FullControlComputers" }
+    ) {
+        # Build the delegations that the OUs call for; 13 entries once named another group or OU, copied and pasted from a neighbour
+        $TopOU    = "OU=" + $Kind + ",DC=contoso,DC=com"
+        $Expected = @("All " + $Kind + " Delegates | " + $Permission + " | " + $TopOU)
+        $Expected += $Json.ADOrganizationalUnits | Where-Object { $_.Path -eq $TopOU } | ForEach-Object { $_.Name + " " + $Kind + " Delegates | " + $Permission + " | OU=" + $_.Name + "," + $TopOU }
+        $Expected.Count | Should -Be 8
+        # Get the delegations on those OUs, and compare
+        $Actual = @($Json.ADOUDelegations | Where-Object { ($_.OUs -join ";").EndsWith($TopOU) } | ForEach-Object { ($_.Identities -join ";") + " | " + ($_.Permissions -join ";") + " | " + ($_.OUs -join ";") })
+        ($Actual | Sort-Object) -join "`n" | Should -Be (($Expected | Sort-Object) -join "`n")
+    }
+    It "has no OU delegations beyond the 40 that the OUs call for, and describes each one's own group" {
+        @($Json.ADOUDelegations).Count | Should -Be 40
+        @($Json.ADOUDelegations | Where-Object { $_.Description.EndsWith(" OU to the " + ($_.Identities -join ";") + " group") -eq $false } | ForEach-Object { $_.Description }) | Should -BeNullOrEmpty
+    }
+    It "delegates each department's own GPOs to its own group, and all of the lab's GPOs to All GPO Delegates" {
+        ForEach ($Entry in $Json.ADGPOPermissions) {
+            $Entry.GroupNames.Count | Should -Be 1
+            $Department = $Entry.GroupNames[0] -replace " GPO Delegates$", ""
+            $Expected = @($Json.ADGroupPolicyObjects | ForEach-Object { $_.Name } | Where-Object { $Department -eq "All" -or $_ -match ("^" + $Department + " (People|Servers|Workstations) Settings$") })
+            $Expected | Should -Not -BeNullOrEmpty
+            (@($Entry.GPONames) | Sort-Object) -join "`n" | Should -Be (($Expected | Sort-Object) -join "`n")
+        }
+        @($Json.ADGPOPermissions | ForEach-Object { $_.GroupNames } | Sort-Object -Unique).Count | Should -Be 8
+    }
+    It "never delegates the default domain policies, which would amount to control of the domain" {
+        @($Json.ADGPOPermissions | ForEach-Object { $_.GPONames } | Where-Object { $_ -like "Default Domain*" }) | Should -BeNullOrEmpty
+    }
+    It "sets the lab users' passwords never to expire" {
+        $Json.ADUserDefaults.PasswordNeverExpires | Should -BeOfType [Boolean]
+        $Json.ADUserDefaults.PasswordNeverExpires | Should -BeTrue
+        @($Json.ADUsers | Where-Object { $null -ne $_.PSObject.Properties["PasswordNeverExpires"] }) | Should -BeNullOrEmpty
+    }
 }
 
 Describe "Repository contents" {

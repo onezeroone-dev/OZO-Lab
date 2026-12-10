@@ -55,7 +55,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Administration OU to the Administration Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Administration OU to the Administration Groups Delegates group",
             "Identities":["Administration Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -63,7 +63,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Administration OU the the Administration People Delegates group",
+            "Description":"Delegate full control of users in the People/Administration OU to the Administration People Delegates group",
             "Identities":["Administration People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -79,11 +79,11 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Administration OU the the Administration Service Accounts Delegates group",
-            "Identities":["Administration People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Administration OU to the Administration Service Accounts Delegates group",
+            "Identities":["Administration Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Administration,OU=People,DC=contoso,DC=com"
+                "OU=Administration,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -95,7 +95,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Development OU to the Development Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Development OU to the Development Groups Delegates group",
             "Identities":["Development Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -103,7 +103,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Development OU the the Development People Delegates group",
+            "Description":"Delegate full control of users in the People/Development OU to the Development People Delegates group",
             "Identities":["Development People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -112,18 +112,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/Development OU to the Development Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["Development Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=Development,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Development OU the the Development Service Accounts Delegates group",
-            "Identities":["Development People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Development OU to the Development Service Accounts Delegates group",
+            "Identities":["Development Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Development,OU=People,DC=contoso,DC=com"
+                "OU=Development,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -135,7 +135,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Finance OU to the Finance Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Finance OU to the Finance Groups Delegates group",
             "Identities":["Finance Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -143,7 +143,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Finance OU the the Finance People Delegates group",
+            "Description":"Delegate full control of users in the People/Finance OU to the Finance People Delegates group",
             "Identities":["Finance People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -152,18 +152,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/Finance OU to the Finance Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["Finance Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=Finance,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Finance OU the the Finance Service Accounts Delegates group",
-            "Identities":["Finance People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Finance OU to the Finance Service Accounts Delegates group",
+            "Identities":["Finance Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Finance,OU=People,DC=contoso,DC=com"
+                "OU=Finance,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -175,7 +175,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Human Resources OU to the Human Resources Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Human Resources OU to the Human Resources Groups Delegates group",
             "Identities":["Human Resources Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -183,7 +183,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Human Resources OU the the Human Resources People Delegates group",
+            "Description":"Delegate full control of users in the People/Human Resources OU to the Human Resources People Delegates group",
             "Identities":["Human Resources People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -192,18 +192,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/Human Resources OU to the Human Resources Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["Human Resources Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=Human Resources,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Human Resources OU the the Human Resources Service Accounts Delegates group",
-            "Identities":["Human Resources People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Human Resources OU to the Human Resources Service Accounts Delegates group",
+            "Identities":["Human Resources Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Human Resources,OU=People,DC=contoso,DC=com"
+                "OU=Human Resources,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -215,7 +215,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/IT OU to the IT Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/IT OU to the IT Groups Delegates group",
             "Identities":["IT Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -223,7 +223,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/IT OU the the IT People Delegates group",
+            "Description":"Delegate full control of users in the People/IT OU to the IT People Delegates group",
             "Identities":["IT People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -232,18 +232,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/IT OU to the IT Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["IT Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=IT,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/IT OU the the IT Service Accounts Delegates group",
-            "Identities":["IT People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/IT OU to the IT Service Accounts Delegates group",
+            "Identities":["IT Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=IT,OU=People,DC=contoso,DC=com"
+                "OU=IT,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -255,7 +255,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Marketing OU to the Marketing Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Marketing OU to the Marketing Groups Delegates group",
             "Identities":["Marketing Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -263,7 +263,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Marketing OU the the Marketing People Delegates group",
+            "Description":"Delegate full control of users in the People/Marketing OU to the Marketing People Delegates group",
             "Identities":["Marketing People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -272,18 +272,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/Marketing OU to the Marketing Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["Marketing Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=Marketing,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Marketing OU the the Marketing Service Accounts Delegates group",
-            "Identities":["Marketing People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Marketing OU to the Marketing Service Accounts Delegates group",
+            "Identities":["Marketing Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Marketing,OU=People,DC=contoso,DC=com"
+                "OU=Marketing,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -295,7 +295,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of groups in the the Groups/Operations OU to the Operations Groups Delegates group",
+            "Description":"Delegate full control of groups in the Groups/Operations OU to the Operations Groups Delegates group",
             "Identities":["Operations Groups Delegates"],
             "Permissions":["FullControlGroups"],
             "OUs":[
@@ -303,7 +303,7 @@
             ]
         },
         {
-            "Description":"Delegate full control of users in the People/Operations OU the the Operations People Delegates group",
+            "Description":"Delegate full control of users in the People/Operations OU to the Operations People Delegates group",
             "Identities":["Operations People Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
@@ -312,18 +312,18 @@
         },
         {
             "Description":"Delegate full control of computers in the Servers/Operations OU to the Operations Servers Delegates group",
-            "Identities":["Administration Servers Delegates"],
+            "Identities":["Operations Servers Delegates"],
             "Permissions":["FullControlComputers"],
             "OUs":[
                 "OU=Operations,OU=Servers,DC=contoso,DC=com"
             ]
         },
         {
-            "Description":"Delegate full control of users in the Service Accounts/Operations OU the the Operations Service Accounts Delegates group",
-            "Identities":["Operations People Delegates"],
+            "Description":"Delegate full control of users in the Service Accounts/Operations OU to the Operations Service Accounts Delegates group",
+            "Identities":["Operations Service Accounts Delegates"],
             "Permissions":["FullControlUsers"],
             "OUs":[
-                "OU=Operations,OU=People,DC=contoso,DC=com"
+                "OU=Operations,OU=Service Accounts,DC=contoso,DC=com"
             ]
         },
         {
@@ -927,7 +927,7 @@
     ],
     "ADGPOPermissions":[
         {
-            "Description":"Grant GPO Edit, Delete, and Modify Security on all GPOs to the All GPO Delegates group",
+            "Description":"Grant GPO Edit, Delete, and Modify Security on all of the lab's own GPOs to the All GPO Delegates group",
             "GPONames":[
                 "Administration People Settings",
                 "Administration Servers Settings",
@@ -935,8 +935,6 @@
                 "All People Settings",
                 "All Servers Settings",
                 "All Workstations Settings",
-                "Default Domain Controllers Policy",
-                "Default Domain Policy",
                 "Development People Settings",
                 "Development Servers Settings",
                 "Development Workstations Settings",
@@ -1350,6 +1348,9 @@
             "Path":"OU=Workstations,DC=contoso,DC=com"
         }
     ],
+    "ADUserDefaults":{
+        "PasswordNeverExpires":true
+    },
     "ADUsers":[
         {
             "Surname":"Santos",
