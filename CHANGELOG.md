@@ -27,3 +27,4 @@
 |2025-Feb-22|0.0.3|Added Linux automation scripts.|
 |2025-Feb-16|0.0.2|Removed unused assets.|
 |2025-Feb-16|0.0.1|Testing release.|
+|2026-Dec-10|2.0.0|Changed: in the Active Directory lab's configuration, the `All GPO Delegates` group no longer controls the two default domain policies, and the lab users' passwords never expire. Fixed: 13 OU delegations that named the wrong group or OU.|

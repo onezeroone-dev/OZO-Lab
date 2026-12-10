@@ -125,3 +125,9 @@ supersedes the old one, and note that in the old entry.
 - **Not shown or asked, by the human's decision:** the key isn't shown on the boot menu or login screen, and nobody is asked to compare a fingerprint on the console.
 - **Why:** the plan `ozo-lab-customize-isos-linux-isos-plan-1.md` (OZO-Lab-Customize-ISOs), step 3a. No key is in this repository, and the suites fail if one is put in either file. The flag is there because AlmaLinux copies the file out of its initrd with a stock hook that a later release could drop, and the install would then silently have no key.
 - **Revisit if:** an AlmaLinux release drops that hook (`pre-pivot/50-anaconda-copy-ks.sh`).
+
+## D20: Lab configuration: default domain policies, passwords and delegations (2026-12-10)
+
+- **Decision (the human):** `All GPO Delegates` no longer controls the two default domain policies, because that amounts to control of the domain. The lab users' passwords never expire, because the lab is disposable (needs `ozo-ad-manage-directory-objects` 1.0.0; 0.0.1 ignores the setting). 13 copy-and-paste slips in the OU delegations are fixed.
+- **Built** by the OZO Systems Automation session: 163/163 static tests on 7 and 5.1. Contesta hasn't audited the 9 new ones.
+- **Also decided:** every OZO Lab repo uses the newest Gallery versions of the OZO modules and scripts (the global `PINS.md`). Not built yet.

@@ -2,6 +2,10 @@
 
 Last handoff: 2026-12-10
 
+**New 2026-12-10 (D20):** the lab configuration's delegations and passwords
+(static tests now 163/163 on 7 and 5.1; Contesta hasn't audited the 9 new
+ones). **Next:** raise the pins (the global `PINS.md`; confirmed).
+
 **New 2026-12-09:** the Windows build folders are `Builds/Windows Client` and
 `Builds/Windows Server` (the human; 154/154 on 7 and 5.1).
 
