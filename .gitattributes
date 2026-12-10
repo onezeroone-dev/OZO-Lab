@@ -2,6 +2,12 @@
 # CRLF on every OS. Git stores them with LF; Git decides which files are text.
 * text=auto eol=crlf
 
+# The Linux installer files, and the Linux tests that run in WSL, need LF
+# everywhere: a CR would break the installers' parsers and the shell.
+Builds/AlmaLinux/** text eol=lf
+Builds/Debian/** text eol=lf
+Tests/Linux/** text eol=lf
+
 # Leave development and agent files out of GitHub's release archives (git archive)
 agents-documentation/ export-ignore
 Tests/ export-ignore

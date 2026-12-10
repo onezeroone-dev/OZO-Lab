@@ -14,6 +14,12 @@ Never copy a lab password into these files; the source of truth is the write-up'
 - `ozo-ad-lab-configuration.json` parses with `ConvertFrom-Json`: 43 OUs, 88 groups (87 after the duplicate "IT AD Delegates" was merged on 2026-12-05), 21 users, 40 OU delegations, 24 GPOs, 8 GPO permission sets, 1 contact. **Verified** (2026-12-04). The contact is the fictional "Avery Example" (`+1-206-555-0100`) since 2026-12-05; it was "William Gates" (the human's decision, after Lawra).
 - The build scripts run inside the VMs during Windows setup; testing them for real means rebuilding the lab, which only the human does (lab notes, "Expiry and rebuild"). **Verified** (lab notes).
 
+- **Linux tests (2026-12-09):** `pwsh Tests/Invoke-LinuxTests.ps1` (7 or 5.1)
+  runs the kickstart and preseed suites in WSL (`AlmaLinux-10`, `Debian`).
+  Exit 0 passed, 1 a check failed, 2 couldn't run. Six minutes or more.
+  Knowledge: [KNOWLEDGE-ALMALINUX.md](KNOWLEDGE-ALMALINUX.md),
+  [KNOWLEDGE-DEBIAN.md](KNOWLEDGE-DEBIAN.md).
+
 ## Architecture and key facts
 
 - Build flow (both VMs): `Autounattend.xml` windowsPE installs the single-edition image; specialize runs `robocopy "D:\OZO AD Lab" "C:\ProgramData\OZO AD Lab"` then `specialize-synchronous.ps1`; oobeSystem autologs on as Administrator and runs `oobesystem-synchronous.ps1`. Transcripts go to `C:\ProgramData\OZO AD Lab\*.log`. **Verified** (answer files).
@@ -87,3 +93,18 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
 - **Code change for testability (behaviour unchanged):** both oobeSystem scripts now read and write the machine Path through `Get-OZOLabMachinePath` and `Set-OZOLabMachinePath` (thin wrappers around `[Environment]`), because the static .NET call can't be mocked. The tests never load the real wrappers: they define fail-closed stubs that throw, then mock them, so no test (and no mutant that skips a guard) can write the real machine Path. Before this, a mutant that skipped the signature check (M1, M2) ran on into the real `SetEnvironmentVariable("Path", ..., "Machine")` under the test; unelevated it most likely threw, but nothing guaranteed that. **Verified** by reading; the wrappers are in the "identical copies" test.
 - **Machine Path wrappers, static test (Pshelly, 2026-12-08, from Contesta's rerun):** the wrapper bodies are never executed (they'd write the real Path), so `Describe "Machine Path wrappers in the <Role> oobeSystem script"` checks each script's AST: `Set-OZOLabMachinePath` has the one parameter `Value` and its body is exactly `[Environment]::SetEnvironmentVariable("Path", $Value, "Machine")`; `Get-OZOLabMachinePath`'s body is exactly `Return [Environment]::GetEnvironmentVariable("Path", "Machine")`; no `SetEnvironmentVariable` member reference or string naming it appears anywhere else in the script. Contesta's surviving mutants N2 (Set writes User scope), N3 (Get reads Process scope) and N4 (Set body emptied) now fail on a scratch copy; baseline green. The stray-call check was proved on in-memory parsed variants (static, quoted member name, string), not by writing a mutant file. The server time-source tests now mock `Write-Host`, so "The DC now takes its time from ..." no longer leaks into the run output. **154/154** on PowerShell 7 and 5.1, runner exit 0 on both (a scratch copy without `.git` shows 153, the `.clg` test skipped by design). **Verified**.
 - Test-file PSScriptAnalyzer findings are Pester-scoping false positives (`PSUseDeclaredVarsMoreThanAssignments`, `PSReviewUnusedParameter`), 22 now against 21 before; the lint standard covers `Builds` only, which still gives just the 2 accepted `ConvertTo-SecureString` findings.
+
+## Contesta's mutants of the Linux suites (2026-12-09; harness not kept)
+
+Official runs, all exit 0: `Invoke-LinuxTests.ps1` 206/206 (AlmaLinux) and
+220/220 (Debian); `Invoke-Tests.ps1` 154/154 on 7 and 5.1. **Green and sound;
+no coverage that still applies was lost in the move.**
+
+- **AlmaLinux. Killed:** LC1 no `set -e`; LC2 URL header; LC3 GRUB line
+  without ip; LC4 password yes; LC5 renamed to an opted-in name; LC6 no chage;
+  LC7 IP; LC8 empty passwords; LK1/LK2 header check off / web-server part off;
+  LK3 opt-in for all; LK4 empty passwords; LK6 GRUB ip. **Survived:** LK5
+  non-shell SSH section (another lab rule looks to cover it; not confirmed).
+- **Debian. Killed:** DC2 max; DC3 password yes; DC4 no chage; DC6 URL header;
+  DK1 header check; DK2 max ok; DK3 empty passwords; DK4 boot-line URL.
+  **Survived:** DC1 no `set -e`; DC5 guided 45 GB.

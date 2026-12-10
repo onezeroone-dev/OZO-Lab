@@ -42,3 +42,4 @@ list, so keep it accurate and don't remove past contributors.
 - Commela: documentation and comment review; README, CHANGELOG, help and comments for v2.0.0 (2026-12-05)
 - Contesta: test audit and independent runs; static suite audit, green and sound (2026-12-05); D13-D15 mutation audit (2026-12-08)
 - Lawra: licensing and Microsoft media review; licence and terms wording, SECURITY.md (2026-12-05)
+- Linny, Pshelly, Commela, PaulBlart, Contesta (2026-12-09): the Linux lab's kickstart and preseed, their suites and wrapper, docs, security review, official run

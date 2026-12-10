@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09 (Linux installers move here)
+
+- Agents: the consultant, Linny, Pshelly, Commela, PaulBlart, Contesta.
+- The lab kickstart, preseed and their suites moved in (D16), with the Debian swap fix. Pshelly fixed `Invoke-LinuxTests.ps1`'s exit codes. PaulBlart: no secrets.
+- Contesta: green and sound (206 + 220 Linux, 154 static on 7 and 5.1); nothing applicable lost in the move.
+
 ## 2026-12-08 (round finished: green and sound)
 
 - Agents: consultant, Pshelly, Contesta

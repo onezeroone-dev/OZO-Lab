@@ -1,6 +1,11 @@
 # Status: resume here
 
-Last handoff: 2026-12-08
+Last handoff: 2026-12-09
+
+**New 2026-12-09 (D16):** the Linux lab's kickstart and preseed are in
+`Builds/AlmaLinux` and `Builds/Debian`, not usable until
+OZO-Lab-Customize-ISOs can build their ISOs. Tests: `pwsh
+Tests/Invoke-LinuxTests.ps1` (206 + 220). **Contesta: green and sound.**
 
 Part of the OZO Lab rework (decisions and release order:
 `~/Git/Orchestrator/claude/global-projects/ozo-lab/OVERVIEW.md`; cross-repo
@@ -67,6 +72,15 @@ None.
 5. **The human:** take `Media/ozo-lab-files.jpg` (WRITEUP-JOURNAL.md).
 6. **Release** (global STATUS): CHANGELOG dates, `merge-release`, tag
    v2.0.0; its SHA then goes into Implement-Prerequisites (step 2a).
+
+7. **Linux suites, follow-ups (2026-12-09, Contesta):** copy the library's
+   errexit rule to `Tests/Linux/AlmaLinux/kscheck.py` (Linny); give
+   `Invoke-LinuxTests.ps1` tests, and require the suite's `SUMMARY: all checks
+   passed` line (Pshelly); confirm the preseed needs nothing on the boot line
+   (Linny, with the ISO builder); the library follow-ups PS-1 and PS-2 apply
+   to the Debian lab file too.
+8. **Lawra, before release:** the README's CDDL sentence, and Linux names
+   missing from its Trademarks list.
 
 ## Done but unverified
 

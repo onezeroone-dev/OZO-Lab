@@ -1,0 +1,1818 @@
+"""Helper for run-tests.sh in this folder: parses Debian installer preseed files.
+
+It began as a copy of ozo-preseed-library's tests/pscheck.py, when the lab's
+preseed moved here (2026-12-09). The library keeps its own copy for its
+examples.
+
+The parser follows the Debian installer's own one (debconf-set-selections in
+the preseed udeb), which differs from debconf's Perl debconf-set-selections:
+only lines that start with "#" in column 1 are comments; comment and blank
+lines are removed before continuation lines are joined; leading whitespace is
+stripped from every line; and a trailing backslash joins a line to the next
+with one space.
+
+The shell command settings are read by a small shell reader (tokens and
+split_commands). It is a heuristic against honest mistakes, not a full shell
+parser: where it meets a construct it can't follow (case, here-documents,
+function definitions, eval and the like), the checks fail closed and say so,
+rather than guess.
+
+Subcommands:
+  version FILE          Print the Debian codename (for example trixie) taken
+                        from the file's "# Version : Debian N (codename)"
+                        header, checked against mirror/suite.
+  extract FILE DIR      Write each shell command setting (preseed/early_command,
+                        partman/early_command, preseed/late_command and
+                        preseed/include_command) to DIR, one file per
+                        setting, and print "sh <path>" for each.
+  lint FILE             Run the policy and regression checks; print one line
+                        per failure and exit 1 if there are any.
+
+Run it with "python3 -I" so nothing is imported from the current directory.
+"""
+
+import collections
+import functools
+import ipaddress
+import os
+import posixpath
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+# Debian releases the checks know, by major version
+CODENAMES = {"12": "bookworm", "13": "trixie", "14": "forky"}
+
+# Types the installer and debconf accept
+KNOWN_TYPES = ("select", "boolean", "string", "multiselect", "note",
+               "password", "text", "title", "error", "seen")
+
+# Settings that hold shell commands, and the file names they're extracted to
+COMMAND_SETTINGS = {
+    "preseed/early_command": "preseed-early_command.sh",
+    "partman/early_command": "partman-early_command.sh",
+    "preseed/late_command": "preseed-late_command.sh",
+    "preseed/include_command": "preseed-include_command.sh",
+}
+
+# Settings that load other preseed files or scripts, which the checks never see
+UNCHECKED_SOURCES = ("preseed/include", "preseed/include_command", "preseed/run")
+
+# The human's requirements for each preseed, by file name. The other checks
+# only test that the file agrees with itself; these catch a change made
+# consistently everywhere. A lab preseed (see is_lab) with no entry here fails,
+# so a renamed copy of the lab file can't drop its requirements.
+LAB_PREFIX = "ozo-linux-lab-"
+REQUIREMENTS = {
+    "ozo-linux-lab-debian-13-vm.cfg": {
+        "netcfg/disable_autoconfig": "true",
+        "netcfg/get_ipaddress": "172.16.1.4",
+        "netcfg/get_netmask": "255.255.255.0",
+        "netcfg/get_gateway": "172.16.1.1",
+        "netcfg/get_nameservers": "1.1.1.1",
+        "netcfg/get_hostname": "ozo-lab-debian13",
+        "netcfg/hostname": "ozo-lab-debian13",
+        "partman-auto/disk": "/dev/sda",
+        "grub-installer/bootdev": "/dev/sda",
+    },
+}
+
+# Commands that set, remove or unlock a password outside the passwd/*
+# settings, inside a script run by sh -c and the like; they would escape the
+# "chage -d 0" policy. Plain commands are checked with password_setter. The
+# prefix allows a full path (/usr/sbin/chpasswd), and "-p" may have its value
+# attached.
+_START = r"(^|[\s;&|(`'\"/])"
+PASSWORD_SETTERS = (
+    (_START + r"(chpasswd|newusers)\b", "chpasswd or newusers"),
+    (_START + r"passwd\s+(\S+\s+)*--stdin\b", "passwd --stdin"),
+    (_START + r"passwd\s+(\S+\s+)*(-[A-Za-z]*[du]\S*|--delete|--unlock)(\s|$)", "passwd -d or -u"),
+    (_START + r"usermod\s+(\S+\s+)*(-[A-Za-z]*[pU]\S*|--password|--unlock)(\s|=|$)", "usermod -p or -U"),
+    (_START + r"useradd\s+(\S+\s+)*(-[A-Za-z]*p\S*|--password)(\s|=|$)", "useradd -p"),
+)
+
+# Commands that change passwords or password ageing; none may run after the
+# chage (the same list as the kickstart library's)
+PASSWORD_COMMANDS = ("passwd", "chage", "chpasswd", "chgpasswd", "usermod", "useradd", "newusers",
+                     "lpasswd", "lchage", "lusermod", "pwconv", "pwunconv", "vipw", "pwck")
+PASSWORD_WORD = re.compile(r"(^|[\s;&|(`])(\S*/)?(" + "|".join(PASSWORD_COMMANDS) + r")($|[\s;&|)`])")
+
+# Commands whose effect the shell reader can't follow
+UNANALYSABLE_COMMANDS = ("eval", ".", "source", "alias", "trap")
+
+# Commands that only wrap another one; skipped to find the command that runs
+WRAPPERS = ("in-target", "command", "builtin", "nohup", "sudo", "busybox", "nice", "env")
+
+# SSH and APT configuration; only the checked writes may touch it. Paths are
+# normalised (see normalise) before they're matched.
+PROTECTED = re.compile(r"(?<![\w.-])(?:/target)?/etc/(?:ssh|apt/apt\.conf(?:\.d)?)(?=/|$|[^\w.-])")
+SSH_DROPIN = re.compile(r"^/target/etc/ssh/sshd_config\.d/[^/]+\.conf$")
+APT_FILE = re.compile(r"^/target/etc/apt/apt\.conf\.d/[^/]+$")
+
+# Package and unit names of the automatic updates; no command may name them
+UPDATES_NAMES = re.compile(r"unattended-upgrade|apt-daily")
+
+# Deprecated sshd keywords and the keyword sshd reads them as
+SSH_ALIASES = {"challengeresponseauthentication": "kbdinteractiveauthentication"}
+
+# APT keys the late_command APT file may set; any other key fails, because
+# some (APT::Periodic::Enable, Package-Blacklist) quietly stop updates
+APT_KEYS = {key.lower(): key for key in (
+    "APT::Periodic::Update-Package-Lists",
+    "APT::Periodic::Download-Upgradeable-Packages",
+    "APT::Periodic::Unattended-Upgrade",
+    "APT::Periodic::AutocleanInterval",
+    "APT::Periodic::CleanInterval",
+    "APT::Periodic::Verbose",
+    "Unattended-Upgrade::Automatic-Reboot",
+    "Unattended-Upgrade::Remove-Unused-Dependencies",
+    "Unattended-Upgrade::Remove-Unused-Kernel-Packages",
+    "Unattended-Upgrade::Mail",
+    "Unattended-Upgrade::MailReport",
+    "Unattended-Upgrade::SyslogEnable",
+    "Unattended-Upgrade::Verbose",
+)}
+
+# Tools the disk guard may use besides sleep, logger and the shell's built-ins
+GUARD_TOOLS = ("cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
+GUARD_TIMEOUT = 10
+
+# Shell operators, longest first, and the ones that separate commands or redirect
+OPERATORS = ("<<-", "&&", "||", ";;", "<<", ">>", "<&", ">&", "<>", ">|",
+             ";", "&", "|", "(", ")", "<", ">")
+SEPARATORS = (";", "&&", "||", "|", "&", ";;")
+REDIRECTIONS = ("<<-", "<<", ">>", "<&", ">&", "<>", ">|", "<", ">")
+
+# Compound-command words: what opens a level, and what each closer closes
+OPENERS = ("if", "while", "until", "for", "{")
+CONTINUERS = ("then", "do", "else", "elif")
+CLOSERS = {"fi": ("if",), "done": ("while", "until", "for"), "}": ("{",)}
+
+# A shell token: an operator or a word (quotes removed, substitutions kept as written)
+Token = collections.namedtuple("Token", "op text quoted expands")
+
+
+class ShellError(ValueError):
+    """A shell construct the reader can't analyse."""
+
+
+class Command:
+    """A simple command, or a compound one ("if", "while", "until", "for", "{", "(")."""
+
+    def __init__(self, kind, before, depth):
+        self.kind = kind
+        self.before = before
+        self.after = "close"
+        self.depth = depth
+        self.words = []
+        self.tokens = []
+        self.redirects = []
+        self.children = []
+        self.start = 0
+
+
+class Preseed:
+    """A parsed preseed file: its raw lines, settings and header."""
+
+    def __init__(self, path):
+        self.path = path
+        with open(path, "rb") as handle:
+            data = handle.read()
+        self.has_cr = b"\r" in data
+        self.raw = data.decode("utf-8").replace("\r", "").split("\n")
+        self.problems = []
+        self.settings = {}
+        self.duplicates = []
+        self.header = [line for line in self.raw if line.startswith("#")]
+        self.shell_errors = {}
+        self._commands = {}
+        self._parse()
+
+    def _parse(self):
+        """Join and split the settings the way the Debian installer does."""
+        # Control variables
+        multiline = ""
+        start = 0
+        # Iterate over the lines; skip comments and blank lines, as the installer does before joining
+        for number, line in enumerate(self.raw, 1):
+            # Determine if the line is a comment or blank
+            if line.startswith("#") or line.strip() == "":
+                # Line is a comment or blank; skip it
+                continue
+            line = line.lstrip()
+            # Determine if the line continues on the next one
+            if line.endswith("\\"):
+                # Line continues; remember where the setting started and join it
+                if not multiline:
+                    start = number
+                part = re.sub(r"\s*\\$", "", line)
+                multiline = f"{multiline} {part}" if multiline else part
+                continue
+            # Determine if this line ends a continued setting
+            if multiline:
+                # Line ends a continued setting; join it to the earlier lines
+                line = f"{multiline} {line}"
+                multiline = ""
+            else:
+                # Line is a whole setting; it starts here
+                start = number
+            self._add(start, line)
+        # Determine if the file ends in the middle of a continued setting
+        if multiline:
+            self.problems.append(f"parse: the setting that starts on line {start} ends with a backslash at the end of the file")
+            self._add(start, multiline)
+
+    def _add(self, number, line):
+        """Split one joined setting line into owner, question, type and value."""
+        fields = line.split(None, 3)
+        # Determine if the line has too few fields
+        if len(fields) < 3:
+            self.problems.append(f"parse: line {number} isn't '<owner> <question> <type> [<value>]': {line[:60]}")
+            return
+        owner, question, kind = fields[0], fields[1], fields[2]
+        value = fields[3] if len(fields) > 3 else ""
+        # Determine if the type is unknown
+        if kind not in KNOWN_TYPES:
+            self.problems.append(f"parse: line {number}: unknown type '{kind}' for {question}")
+        # Determine if the question was set before
+        if question in self.settings:
+            self.duplicates.append((question, self.settings[question][3], number))
+        self.settings[question] = (owner, kind, value, number)
+
+    def get(self, question, default=None):
+        """Return a setting's value, or the default if it isn't set."""
+        return self.settings[question][2] if question in self.settings else default
+
+    def commands(self, question):
+        """Return the commands of a shell command setting, or None if the shell reader can't analyse it."""
+        # Determine if the setting hasn't been read yet
+        if question not in self._commands:
+            # Try to read it
+            try:
+                self._commands[question] = split_commands(self.get(question, ""))
+                # Success
+            except ShellError as error:
+                # Failure; remember why, for check_shell to report
+                self._commands[question] = None
+                self.shell_errors[question] = str(error)
+        return self._commands[question]
+
+    def header_field(self, name):
+        """Return the value of a "# Name : value" header line, or None."""
+        # Iterate over the header lines; return the first that names the field
+        for line in self.header:
+            match = re.match(r"^#\s*" + re.escape(name) + r"\s*:\s*(.*?)\s*$", line, re.IGNORECASE)
+            if match:
+                return match.group(1)
+        return None
+
+
+def version(preseed):
+    """Return the codename from the header, checked against mirror/suite; raise ValueError if it's wrong."""
+    field = preseed.header_field("Version")
+    # Determine if the header has no version line
+    if field is None:
+        raise ValueError("no '# Version : Debian N (codename)' header line")
+    match = re.match(r"^Debian\s+(\d+)\s+\((\w+)\)$", field)
+    # Determine if the version line has the wrong form
+    if not match:
+        raise ValueError(f"header version '{field}' isn't 'Debian N (codename)'")
+    number, codename = match.group(1), match.group(2)
+    # Determine if the release is unknown
+    if number not in CODENAMES:
+        raise ValueError(f"header says Debian {number}, which the checks don't know (known: {', '.join(sorted(CODENAMES))})")
+    # Determine if the codename doesn't match the release
+    if CODENAMES[number] != codename:
+        raise ValueError(f"header says Debian {number} ({codename}), but Debian {number} is {CODENAMES[number]}")
+    suite = preseed.get("mirror/suite")
+    # Determine if mirror/suite is missing
+    if suite is None:
+        raise ValueError("no mirror/suite setting, so the release can't be checked")
+    # Determine if mirror/suite names another release
+    if suite != codename:
+        raise ValueError(f"header says {codename} but mirror/suite is '{suite}'")
+    return codename
+
+
+def _skip_single(text, index):
+    """Return the index after the single-quoted string that starts at index."""
+    end = text.find("'", index + 1)
+    # Determine if the quote is never closed
+    if end < 0:
+        raise ShellError("an unterminated single quote")
+    return end + 1
+
+
+def _skip_double(text, index):
+    """Return the index after the double-quoted string that starts at index."""
+    index += 1
+    # Iterate over the characters until the closing quote
+    while index < len(text):
+        char = text[index]
+        # Determine what the character starts
+        if char == "\\":
+            index += 2
+        elif char == '"':
+            return index + 1
+        elif text.startswith("$(", index):
+            index = _skip_substitution(text, index)
+        elif char == "`":
+            index = _skip_backquote(text, index)
+        else:
+            index += 1
+    raise ShellError("an unterminated double quote")
+
+
+def _skip_backquote(text, index):
+    """Return the index after the backquoted command that starts at index."""
+    index += 1
+    # Iterate over the characters until the closing backquote
+    while index < len(text):
+        # Determine if the character is an escape or the closing backquote
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == "`":
+            return index + 1
+        index += 1
+    raise ShellError("an unterminated backquote")
+
+
+def _skip_substitution(text, index):
+    """Return the index after the "$(...)" or "$((...))" that starts at index."""
+    depth = 0
+    index += 1
+    # Iterate over the characters until the parentheses balance
+    while index < len(text):
+        char = text[index]
+        # Determine what the character starts or ends
+        if char == "\\":
+            index += 2
+            continue
+        if char == "'":
+            index = _skip_single(text, index)
+            continue
+        if char == '"':
+            index = _skip_double(text, index)
+            continue
+        if char == "`":
+            index = _skip_backquote(text, index)
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            # Determine if the substitution ends here
+            if depth == 0:
+                return index + 1
+        index += 1
+    raise ShellError("an unterminated '$('")
+
+
+def tokens(text):
+    """Return the shell tokens of a command line.
+
+    Quotes are removed from words; "$(...)", "${...}" and backquotes are kept
+    as written, and the word is marked as expanding. An unquoted "#" at the
+    start of a word starts a comment, as in the shell. Raises ShellError for
+    an unterminated quote or substitution.
+    """
+    result = []
+    word = None
+    quoted = False
+    expands = False
+    index = 0
+    # flush function; end the current word
+    def flush():
+        nonlocal word
+        # Determine if a word is being collected
+        if word is not None:
+            result.append(Token(False, "".join(word), quoted, expands))
+            word = None
+    # Iterate over the characters
+    while index < len(text):
+        char = text[index]
+        # Determine if the character is a blank, which ends a word
+        if char in " \t":
+            flush()
+            index += 1
+            continue
+        # Determine if the character is a newline, which separates commands
+        if char == "\n":
+            flush()
+            result.append(Token(True, ";", False, False))
+            index += 1
+            continue
+        # Determine if the character starts a comment
+        if char == "#" and word is None:
+            newline = text.find("\n", index)
+            index = len(text) if newline < 0 else newline
+            continue
+        # Determine if the character starts an operator
+        if char in "&|;<>()":
+            number = ""
+            # Determine if the word before it is a file descriptor number, such as the 2 in 2>
+            if word is not None and char in "<>" and not quoted and not expands and "".join(word).isdigit():
+                number = "".join(word)
+                word = None
+            else:
+                flush()
+            operator = next(op for op in OPERATORS if text.startswith(op, index))
+            result.append(Token(True, number + operator, False, False))
+            index += len(operator)
+            continue
+        # Determine if a new word starts here
+        if word is None:
+            word = []
+            quoted = False
+            expands = False
+        # Determine what the character is in the word
+        if char == "\\":
+            # Determine if the backslash ends the text
+            if index + 1 >= len(text):
+                raise ShellError("a backslash at the end of the command")
+            word.append(text[index + 1])
+            quoted = True
+            index += 2
+        elif char == "'":
+            end = _skip_single(text, index)
+            word.append(text[index + 1:end - 1])
+            quoted = True
+            index = end
+        elif char == '"':
+            end = _skip_double(text, index)
+            inner = text[index + 1:end - 1]
+            word.append(re.sub(r'\\([$`"\\])', r"\1", inner))
+            quoted = True
+            expands = expands or "$" in inner or "`" in inner
+            index = end
+        elif text.startswith("$(", index):
+            end = _skip_substitution(text, index)
+            word.append(text[index:end])
+            expands = True
+            index = end
+        elif text.startswith("${", index):
+            end = text.find("}", index)
+            # Determine if the expansion is never closed
+            if end < 0:
+                raise ShellError("an unterminated '${'")
+            word.append(text[index:end + 1])
+            expands = True
+            index = end + 1
+        elif char == "`":
+            end = _skip_backquote(text, index)
+            word.append(text[index:end])
+            expands = True
+            index = end
+        else:
+            expands = expands or (char == "$" and index + 1 < len(text) and re.match(r"[\w@*#?$!-]", text[index + 1]) is not None)
+            word.append(char)
+            index += 1
+    flush()
+    return result
+
+
+def split_commands(text):
+    """Split a shell command line into commands, in the order they start.
+
+    Each Command has its words (quotes removed), redirections, the operators
+    before and after it, and how deeply it's nested. Compound commands ("if",
+    "while", "until", "for", "{" and "(") are listed too, before the commands
+    inside them, which are also in their "children". A heuristic, not a full
+    shell parser: raises ShellError for what it can't follow (case,
+    here-documents, function definitions, unbalanced keywords).
+    """
+    commands = []
+    stack = []
+    depth = 0
+    current = None
+    last = None
+    before = "start"
+    words = tokens(text)
+    index = 0
+    # Iterate over the tokens
+    while index < len(words):
+        token = words[index]
+        index += 1
+        # Determine if the token is an operator
+        if token.op:
+            operator = token.text
+            bare = operator.lstrip("0123456789")
+            # Determine if the operator separates commands
+            if operator in SEPARATORS:
+                # Separator; close the current command and record the separator on both sides
+                if current is not None:
+                    commands.append(current)
+                    last = current
+                    current = None
+                if last is not None:
+                    last.after = operator
+                    last = None
+                before = operator
+                continue
+            # Determine if the operator is a redirection
+            if bare in REDIRECTIONS:
+                # Determine if it's a here-document
+                if bare.startswith("<<"):
+                    raise ShellError("a here-document ('<<')")
+                # Determine if no file name follows
+                if index >= len(words) or words[index].op:
+                    raise ShellError(f"'{operator}' with no file name after it")
+                holder = current or last
+                # Determine if the redirection starts a command of its own
+                if holder is None:
+                    current = Command("simple", before, depth)
+                    holder = current
+                holder.redirects.append((operator, words[index]))
+                index += 1
+                continue
+            # Determine if the operator opens a subshell
+            if operator == "(":
+                # Determine if it follows a word, as in a function definition
+                if current is not None or last is not None:
+                    raise ShellError("a function definition, or a '(' inside a command")
+                entry = Command("(", before, depth)
+                commands.append(entry)
+                entry.start = len(commands)
+                stack.append(entry)
+                depth += 1
+                before = "("
+                continue
+            # Operator closes a subshell; close the current command too
+            if current is not None:
+                commands.append(current)
+                current = None
+            # Determine if no subshell is open
+            if not stack or stack[-1].kind != "(":
+                raise ShellError("a ')' with no matching '(' (a case pattern?)")
+            entry = stack.pop()
+            entry.children = commands[entry.start:]
+            depth -= 1
+            last = entry
+            before = ")"
+            continue
+        word = token.text
+        # Determine if the word is at the start of a command, where keywords count
+        if current is None and not token.quoted:
+            # Determine if a word follows a closed compound command
+            if last is not None and word not in CLOSERS and word not in CONTINUERS:
+                raise ShellError(f"'{word}' straight after a compound command")
+            # Determine if the word is "case"
+            if word == "case":
+                raise ShellError("'case'")
+            # Determine if the word opens a compound command
+            if word in OPENERS:
+                entry = Command(word, before, depth)
+                commands.append(entry)
+                entry.start = len(commands)
+                stack.append(entry)
+                depth += 1
+                before = word
+                last = None
+                # Determine if it's a for loop; skip its variable and word list, up to "do"
+                if word == "for":
+                    # Iterate over the tokens until "do"
+                    while index < len(words) and (words[index].op or words[index].text != "do"):
+                        index += 1
+                    # Determine if there's no "do"
+                    if index >= len(words):
+                        raise ShellError("a 'for' with no 'do'")
+                    index += 1
+                    before = "do"
+                continue
+            # Determine if the word continues a compound command
+            if word in CONTINUERS:
+                before = word
+                last = None
+                continue
+            # Determine if the word closes a compound command
+            if word in CLOSERS:
+                # Determine if it doesn't match what's open
+                if not stack or stack[-1].kind not in CLOSERS[word]:
+                    raise ShellError(f"an unmatched '{word}'")
+                entry = stack.pop()
+                entry.children = commands[entry.start:]
+                depth -= 1
+                last = entry
+                before = word
+                continue
+        # Word belongs to a simple command; start one if needed
+        if current is None:
+            current = Command("simple", before, depth)
+        current.words.append(word)
+        current.tokens.append(token)
+    # Determine if a command is left at the end
+    if current is not None:
+        commands.append(current)
+        last = current
+    # Determine if a compound command is never closed
+    if stack:
+        raise ShellError(f"an unclosed '{stack[-1].kind}'")
+    # Determine if the last command ends the text
+    if last is not None:
+        last.after = "end"
+    return commands
+
+
+def leading_assignments(words):
+    """Return the number of "NAME=value" words before the command name."""
+    count = 0
+    # Iterate over the words while each is an assignment
+    while count < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[count]):
+        count += 1
+    return count
+
+
+def command_name(words):
+    """Return the base name of the command that really runs, and its arguments.
+
+    Skips assignments and wrappers such as in-target, "chroot <dir>", env,
+    command and sudo (with their options), so "in-target /usr/sbin/chpasswd"
+    gives "chpasswd". Returns (None, []) if nothing is left.
+    """
+    index = leading_assignments(words)
+    # Iterate over the wrappers
+    while index < len(words):
+        base = os.path.basename(words[index])
+        # Determine if the word is chroot, which takes a directory
+        if base == "chroot":
+            index += 2
+            continue
+        # Determine if the word is another wrapper; skip it, its options and its assignments
+        if base in WRAPPERS:
+            index += 1
+            # Iterate over the wrapper's options and assignments
+            while index < len(words) and (words[index].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[index])):
+                index += 1
+            continue
+        return base, words[index + 1:]
+    return None, []
+
+
+def shorten(words, length=60):
+    """Return the words joined, shortened for a message."""
+    text = " ".join(words)
+    return text if len(text) <= length else text[:length - 3] + "..."
+
+
+def normalise(text):
+    """Return text with repeated slashes and "/./" collapsed, and a path that starts with "/" normalised."""
+    text = re.sub(r"/{2,}", "/", text)
+    # Iterate while a "/./" is left; collapse it
+    while "/./" in text:
+        text = text.replace("/./", "/")
+    return posixpath.normpath(text) if text.startswith("/") else text
+
+
+def password_setter(words):
+    """Return a label if the command sets, removes or unlocks a password, else None.
+
+    The same rule as the kickstart library's: chpasswd, newusers, passwd
+    --stdin, -d or -u, useradd -p, and usermod -p or -U. words are the
+    command that runs, without wrappers (see command_name).
+    """
+    name = os.path.basename(words[0]) if words else ""
+    # Determine if the command is chpasswd or newusers
+    if name in ("chpasswd", "newusers"):
+        return name
+    # Iterate over the options; long ones, and clusters of short ones such as -pHASH
+    for option in words[1:]:
+        # Determine if passwd sets (--stdin), removes (-d) or unlocks (-u) a password
+        if name == "passwd" and (option in ("--stdin", "--delete", "--unlock") or re.match(r"^-[a-zA-Z]*[du]", option)):
+            return "passwd " + option
+        # Determine if useradd or usermod sets a password (-p)
+        if name in ("useradd", "usermod") and re.match(r"^(--password\b|-[a-zA-Z]*p)", option):
+            return f"{name} {option}"
+        # Determine if usermod unlocks a password (-U)
+        if name == "usermod" and re.match(r"^(--unlock$|-[a-zA-Z]*U)", option):
+            return "usermod " + option
+    return None
+
+
+def errexit_change(words):
+    """Return True if the command turns errexit on, False if off, None if neither.
+
+    Skips assignments and the command and builtin prefixes, so "command set
+    +e" counts; options stop at "--" or the first argument, so "set -- -e"
+    only sets the positional parameters.
+    """
+    words = words[leading_assignments(words):]
+    # Iterate while the command starts with command or builtin; skip it
+    while words and words[0] in ("command", "builtin"):
+        words = words[1:]
+    # Determine if the command isn't "set"
+    if not words or words[0] != "set":
+        return None
+    result = None
+    index = 1
+    # Iterate over the options; the last one about errexit wins
+    while index < len(words):
+        word = words[index]
+        # Determine if the options end here
+        if word in ("--", "-") or not word.startswith(("-", "+")):
+            break
+        if word in ("-o", "+o"):
+            # Determine if the option names errexit
+            if index + 1 < len(words) and words[index + 1] == "errexit":
+                result = word == "-o"
+            index += 2
+            continue
+        if re.match(r"^-[a-zA-Z]*e[a-zA-Z]*$", word):
+            result = True
+        elif re.match(r"^\+[a-zA-Z]*e[a-zA-Z]*$", word):
+            result = False
+        index += 1
+    return result
+
+
+def ends_shell(words):
+    """Return True if the command could end the shell: exit, return, or exec with a command."""
+    rest = words[leading_assignments(words):]
+    return bool(rest) and (rest[0] in ("exit", "return") or (rest[0] == "exec" and len(rest) > 1))
+
+
+def chage_target(words):
+    """Return the account of an "in-target chage -d 0 <account>" (or chroot /target) command, or None.
+
+    "-d0", "--lastday 0" and "--lastday=0" count too, as in the kickstart library.
+    """
+    target = words[1:] if words[:1] == ["in-target"] else words[2:] if words[:2] == ["chroot", "/target"] else None
+    # Determine if the command is a chage of one account
+    if target is None or not target or target[0] != "chage":
+        return None
+    # Iterate over the forms of "-d 0"; return the account if one matches
+    for form in (["-d", "0"], ["-d0"], ["--lastday", "0"], ["--lastday=0"]):
+        if len(target) == len(form) + 2 and target[1:-1] == form:
+            return target[-1]
+    return None
+
+
+def is_lab(preseed):
+    """Return True if the preseed is (or is a copy of) an OZO Linux Lab VM file.
+
+    A lab file is one whose file name or header URL starts with LAB_PREFIX,
+    or whose first header line names the OZO Linux Lab.
+    """
+    url = os.path.basename(preseed.header_field("URL") or "")
+    first = preseed.header[0] if preseed.header else ""
+    return os.path.basename(preseed.path).startswith(LAB_PREFIX) or url.startswith(LAB_PREFIX) \
+        or "ozo linux lab" in first.lower()
+
+
+def substitutions(text):
+    """Return the text inside each "$(...)" and backquoted command in a word (not "$((...))")."""
+    found = []
+    index = 0
+    # Iterate over the characters; collect each substitution's inner text
+    while index < len(text):
+        # Determine what starts here
+        if text.startswith("$((", index):
+            index += 3
+        elif text.startswith("$(", index):
+            # Try to find the end of the substitution
+            try:
+                end = _skip_substitution(text, index)
+                # Success
+            except ShellError:
+                # Failure; keep the rest, so the caller still reads it
+                end = len(text) + 1
+            found.append(text[index + 2:end - 1])
+            index = end
+        elif text[index] == "`":
+            # Try to find the closing backquote
+            try:
+                end = _skip_backquote(text, index)
+                # Success
+            except ShellError:
+                # Failure; keep the rest
+                end = len(text) + 1
+            found.append(text[index + 1:end - 1])
+            index = end
+        else:
+            index += 1
+    return found
+
+
+def accounts(preseed):
+    """Return the accounts that get a password."""
+    names = []
+    # Determine if root gets a password
+    if preseed.get("passwd/root-login", "true") != "false" and (preseed.get("passwd/root-password") or preseed.get("passwd/root-password-crypted")):
+        names.append("root")
+    # Determine if a regular user gets a password
+    if preseed.get("passwd/make-user", "true") != "false" and (preseed.get("passwd/user-password") or preseed.get("passwd/user-password-crypted")):
+        names.append(preseed.get("passwd/username") or "<passwd/username is not set>")
+    return names
+
+
+def check_shell(preseed, failures):
+    """Every shell command setting is something the shell reader can follow, and nothing loads files the checks can't see."""
+    # Iterate over the settings that load other files or scripts
+    for question in UNCHECKED_SOURCES:
+        # Determine if the setting is used
+        if preseed.get(question) is not None:
+            failures.append(f"shell: {question} loads files or scripts the checks never see, so they can't vouch for them; put the settings in this file")
+    # Iterate over the command settings
+    for question in COMMAND_SETTINGS:
+        # Determine if the setting is absent
+        if preseed.get(question) is None:
+            continue
+        commands = preseed.commands(question)
+        # Determine if the setting can't be read
+        if commands is None:
+            failures.append(f"shell: {question} has {preseed.shell_errors[question]}, which the checks can't analyse, so they can't vouch for it; write it more simply")
+            continue
+        # Iterate over the commands
+        for command in commands:
+            name = command_name(command.words)[0] if command.kind == "simple" else None
+            # Determine if the command is one whose effect can't be followed
+            if name in UNANALYSABLE_COMMANDS:
+                failures.append(f"shell: {question} runs '{name}', which the checks can't follow, so they can't vouch for it")
+            # Iterate over the redirections; each must name a fixed file
+            for operator, target in command.redirects:
+                # Determine if the file name is worked out at run time
+                if target.expands:
+                    failures.append(f"shell: {question} redirects '{operator}' to '{target.text}', a file name the checks can't work out")
+
+
+def check_requirements(preseed, failures):
+    """The settings the human asked for in this file, found by its file name, have their values; a lab file with none fails."""
+    name = os.path.basename(preseed.path)
+    required = REQUIREMENTS.get(name)
+    # Determine if the file has no pinned requirements
+    if required is None:
+        # Determine if it's a lab file, which must have them
+        if is_lab(preseed):
+            failures.append(f"requirements: no pinned requirements for '{name}', which looks like an OZO Linux Lab file (its name, header URL or first header line); add the human's values for it to REQUIREMENTS in Tests/Linux/Debian/pscheck.py")
+        return
+    # Iterate over the requirements
+    for question, value in required.items():
+        # Determine if the setting has another value
+        if preseed.get(question) != value:
+            failures.append(f"requirements: {question} is {preseed.get(question)!r}, expected {value!r}")
+
+
+def check_passwords(preseed, failures):
+    """Every account with a password is expired by a reliable top-level chage that runs last in late_command."""
+    # Iterate over the password pairs; a mismatch makes the installer ask
+    for first, second in (("passwd/root-password", "passwd/root-password-again"), ("passwd/user-password", "passwd/user-password-again")):
+        # Determine if the two values differ
+        if preseed.get(first) is not None and preseed.get(first) != preseed.get(second):
+            failures.append(f"policy: {first} and {second} differ, so the installer would stop and ask")
+    # Iterate over the command settings; no other way to set a password
+    for question in COMMAND_SETTINGS:
+        # Iterate over the simple commands
+        for command in preseed.commands(question) or []:
+            # Determine if the command is compound
+            if command.kind != "simple":
+                continue
+            base, arguments = command_name(command.words)
+            label = password_setter([base] + arguments) if base else None
+            # Determine if the command sets a password
+            if label:
+                failures.append(f"policy: {question} sets a password with '{label}'")
+            # Iterate over the scripts embedded in its words (sh -c '...', $(...)); search their text
+            for word in [word for word in command.words if " " in word or "$(" in word or "`" in word]:
+                # Iterate over the password setters
+                for pattern, text_label in PASSWORD_SETTERS:
+                    # Determine if the embedded script uses this setter
+                    if re.search(pattern, word):
+                        failures.append(f"policy: {question} sets a password with '{text_label}' in '{shorten([word])}'")
+    names = accounts(preseed)
+    commands = preseed.commands("preseed/late_command") if preseed.get("preseed/late_command") else []
+    # Determine if late_command can't be read; check_shell reports it
+    if commands is None:
+        # Determine if any account depends on it
+        if names:
+            failures.append("policy: preseed/late_command can't be analysed, so the checks can't vouch that passwords are expired")
+        return
+    # Iterate over the accounts; each needs its own chage
+    for name in names:
+        # Control variables
+        errexit = False
+        found = None
+        problem = None
+        blocked = None
+        # Iterate over the commands; find a chage that would stop the install if it failed
+        for index, command in enumerate(commands):
+            # Determine if the command is compound
+            if command.kind != "simple":
+                continue
+            words = command.words
+            change = errexit_change(words)
+            # Determine if the command changes errexit; "set +e" counts at any depth, "set -e" only at the top
+            if change is not None:
+                # Determine if it turns errexit off, or on at the top level
+                if change is False:
+                    errexit = False
+                elif command.depth == 0:
+                    errexit = True
+                continue
+            # Determine if the command could end late_command before the chage
+            if ends_shell(words):
+                blocked = f"policy: '{shorten(words)}' comes before 'in-target chage -d 0 {name}' and could end preseed/late_command before it"
+                continue
+            # Determine if the command is a chage of this account, run in the installed system
+            if chage_target(words) != name:
+                continue
+            # Determine if it's nested, or conditional on another command
+            if command.depth > 0 or command.before not in ("start", ";") or command.after not in ("end", ";"):
+                problem = f"policy: 'in-target chage -d 0 {name}' is nested in a compound command or joined with &&, || or |, so its failure could be hidden"
+                continue
+            # Determine if an earlier command could end the shell first
+            if blocked:
+                problem = blocked
+                continue
+            # Determine if its failure wouldn't reach the installer
+            if not errexit and index != len(commands) - 1:
+                problem = f"policy: 'in-target chage -d 0 {name}' isn't the last command and 'set -e' isn't in effect before it"
+                continue
+            found = index
+            break
+        # Determine if no reliable chage was found
+        if found is None:
+            failures.append(problem or f"policy: account '{name}' has a password but preseed/late_command has no top-level 'in-target chage -d 0 {name}'")
+            continue
+        # Iterate over the commands after the chage; none may change passwords or their ageing
+        for command in commands[found + 1:]:
+            # Determine if the command is simple and not another account's expiry
+            if command.kind != "simple" or chage_target(command.words) is not None:
+                continue
+            # Any word naming a password command counts, so wrappers such as xargs, timeout or runuser can't hide one; /etc/passwd and the like are files
+            named = [word for word in command.words if os.path.basename(word) in PASSWORD_COMMANDS and "/etc/" not in word]
+            embedded = [word for word in command.words if (" " in word or "$(" in word or "`" in word) and PASSWORD_WORD.search(word)]
+            # Determine if it's a password command, or runs one in an embedded script
+            if named or embedded:
+                failures.append(f"policy: '{shorten(command.words)}' runs after 'in-target chage -d 0 {name}' in preseed/late_command and could undo the expiry; expire passwords last")
+
+
+def check_https(preseed, failures):
+    """The mirror and every URL use HTTPS."""
+    # Determine if the mirror protocol isn't HTTPS
+    if preseed.get("mirror/protocol") != "https":
+        failures.append(f"https: mirror/protocol is '{preseed.get('mirror/protocol')}', not 'https'")
+    # Determine if the HTTPS mirror host is missing
+    elif not preseed.get("mirror/https/hostname"):
+        failures.append("https: mirror/protocol is https but mirror/https/hostname is not set")
+    # Iterate over the settings; no value may use plain HTTP or FTP
+    for question, (_owner, _kind, value, number) in preseed.settings.items():
+        # Determine if the value has an insecure URL
+        if re.search(r"\b(http|ftp)://", value):
+            failures.append(f"https: {question} (line {number}) uses '{re.search(r'(http|ftp)://', value).group(0)}'")
+    # Iterate over the header; the documented URLs must be HTTPS too
+    for line in preseed.header:
+        # Determine if the line has an insecure URL
+        if re.search(r"\b(http|ftp)://", line):
+            failures.append(f"https: header line uses an insecure URL: {line.strip()[:80]}")
+
+
+def check_network(preseed, failures):
+    """The header names no web server to boot from, and agrees with the static network and host name settings.
+
+    The preseed is built into the ISO's initial RAM disk, so the installer
+    reads it before it sets up the network, and nothing has to be repeated on
+    the boot line.
+    """
+    # Iterate over the header; nothing may send anyone to a web server
+    for line in preseed.header:
+        # Determine if the line names the web server, a URL field or a boot line with a URL
+        if "repositories.onezeroone.dev" in line or re.match(r"^#\s*URL\s*:", line, re.IGNORECASE) or re.search(r"(^|\s)(url|preseed/url)=", line):
+            failures.append(f"network: the preseed isn't published, but its header has '{line.strip()}'")
+    static = preseed.get("netcfg/disable_autoconfig") == "true"
+    # Determine if the file uses static addressing
+    if static:
+        # Static addressing; check the values
+        values = {key: preseed.get("netcfg/" + key) for key in ("get_ipaddress", "get_netmask", "get_gateway", "get_nameservers")}
+        # Iterate over the values; each must be set
+        for key, value in values.items():
+            # Determine if the value is missing
+            if not value:
+                failures.append(f"network: netcfg/disable_autoconfig is true but netcfg/{key} is not set")
+        # Determine if the static settings aren't confirmed
+        if preseed.get("netcfg/confirm_static") != "true":
+            failures.append("network: netcfg/disable_autoconfig is true but netcfg/confirm_static isn't true, so the installer would ask")
+        # Try to parse the address, mask, gateway and name servers
+        try:
+            interface = ipaddress.ip_interface(f"{values['get_ipaddress']}/{values['get_netmask']}")
+            gateway = ipaddress.ip_address(values["get_gateway"])
+            # Determine if the gateway is outside the subnet
+            if gateway not in interface.network:
+                failures.append(f"network: gateway {gateway} is outside {interface.network}")
+            # Iterate over the name servers; each must be an address
+            for server in (values["get_nameservers"] or "").split():
+                ipaddress.ip_address(server)
+            # Success
+        except (ValueError, TypeError) as error:
+            # Failure; record the bad value
+            failures.append(f"network: bad static address setting: {error}")
+        # Iterate over the header fields that repeat the values
+        for field, key in (("IP", "get_ipaddress"), ("GATEWAY", "get_gateway"), ("SUBNET MASK", "get_netmask"), ("NAMESERVER", "get_nameservers")):
+            shown = preseed.header_field(field)
+            # Determine if the header disagrees with the setting
+            if shown is None or shown.split()[0:1] != (values[key] or "").split()[0:1]:
+                failures.append(f"network: header {field} is '{shown}' but netcfg/{key} is '{values[key]}'")
+    forced = preseed.get("netcfg/hostname")
+    # Determine if the file forces a host name
+    if forced:
+        # Host name forced; netcfg/get_hostname and the header must agree
+        # Determine if netcfg/get_hostname names another host
+        if preseed.get("netcfg/get_hostname") not in (None, forced):
+            failures.append(f"network: netcfg/get_hostname is '{preseed.get('netcfg/get_hostname')}' but netcfg/hostname forces '{forced}'")
+        shown = preseed.header_field("Hostname")
+        # Determine if the header shows another host name
+        if shown is None or shown.split()[0:1] != [forced]:
+            failures.append(f"network: header Hostname is '{shown}' but netcfg/hostname is '{forced}'")
+
+
+def lvm_volumes_mb(recipe):
+    """Return the total of the minimum sizes, in MB, of the $lvmok{ } entries in an expert_recipe."""
+    total = 0
+    body = recipe.split("::", 1)[-1]
+    # Iterate over the recipe's entries, which end with a lone "."
+    for entry in re.split(r"(?:^|\s)\.(?=\s|$)", body):
+        words = entry.split()
+        # Determine if it's a logical volume with a numeric minimum
+        if "$lvmok{" in entry and words and words[0].isdigit():
+            total += int(words[0])
+    return total
+
+
+def last_volume_bounded(recipe):
+    """Return True if the last $lvmok{ } entry in an expert_recipe has a maximum size."""
+    maximum = None
+    # Iterate over the recipe's entries, which end with a lone "."; keep the last volume's maximum
+    for entry in re.split(r"(?:^|\s)\.(?=\s|$)", recipe.split("::", 1)[-1]):
+        words = entry.split()
+        # Determine if it's a logical volume
+        if "$lvmok{" in entry and len(words) > 2:
+            maximum = words[2]
+    # partman reads -1, and the old 1000000000, as no maximum
+    return maximum not in (None, "-1", "1000000000")
+
+
+def check_lvm_size(preseed, failures):
+    """partman-auto-lvm/guided_size is at least the logical volumes' total, and doesn't grow the last one past its maximum.
+
+    A smaller size makes partman-auto-lvm ask again at high priority, which an
+    install at critical priority never shows, so it stops there for good. A
+    size that fills the volume group (max, 100%, or none, which means all of
+    it) makes the last volume with every free extent, whatever its maximum.
+    """
+    # Determine if the file doesn't partition with LVM
+    if preseed.get("partman-auto/method") != "lvm":
+        return
+    size = (preseed.get("partman-auto-lvm/guided_size") or "").strip()
+    percent = re.match(r"^(\d+)\s*%$", size)
+    # Determine if the size fills the volume group
+    if not size or size == "max" or (percent and int(percent.group(1)) >= 100):
+        # Determine if the last volume is meant to have a maximum
+        if last_volume_bounded(preseed.get("partman-auto/expert_recipe", "")):
+            failures.append(f"lvm: partman-auto-lvm/guided_size is '{size}', so the last logical volume takes all the free space, whatever its maximum; use a size such as 36 GB")
+        return
+    # Determine if the size is a smaller percentage, which the checks can't work out
+    if percent:
+        return
+    # Parse the size and its unit
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*([kKMGT]?)B?$", size)
+    # Determine if the size isn't a number with a decimal unit
+    if not match:
+        failures.append(f"lvm: partman-auto-lvm/guided_size is '{size}', which the checks can't read; use max, N% or a number with kB, MB, GB or TB")
+        return
+    # Convert the size to MB and total the recipe's volumes
+    scale = {"": 1e-6, "k": 1e-3, "K": 1e-3, "M": 1, "G": 1e3, "T": 1e6}[match.group(2)]
+    guided = float(match.group(1)) * scale
+    needed = lvm_volumes_mb(preseed.get("partman-auto/expert_recipe", ""))
+    # Determine if the volumes don't fit in the size
+    if guided < needed:
+        failures.append(f"lvm: partman-auto-lvm/guided_size is {size} but the recipe's logical volumes need {needed} MB, so the installer would stop at a question it never shows")
+
+
+def check_disk(preseed, failures):
+    """Partitioning names exactly one disk, the boot loader agrees, and a disk guard protects the others."""
+    # Determine if no automatic partitioning is set up
+    if not preseed.get("partman-auto/method"):
+        failures.append("disk: partman-auto/method is not set, so the checks can't confirm which disk is partitioned")
+        return
+    disk = preseed.get("partman-auto/disk", "")
+    # Determine if the disk isn't exactly one /dev/ path
+    if len(disk.split()) != 1 or not re.match(r"^/dev/[a-z]+$", disk):
+        failures.append(f"disk: partman-auto/disk is '{disk}', expected exactly one disk such as /dev/sda")
+        return
+    # Determine if the boot loader goes to another disk
+    if preseed.get("grub-installer/bootdev") != disk:
+        failures.append(f"disk: grub-installer/bootdev is '{preseed.get('grub-installer/bootdev')}' but partman-auto/disk is '{disk}'")
+    # Iterate over the command settings; none may change the target disk at run time
+    for question in COMMAND_SETTINGS:
+        text = preseed.get(question, "")
+        # Determine if the setting runs debconf-set or debconf-set-selections and names a disk setting, in any form or quoting
+        if re.search(r"debconf-set", text) and re.search(r"partman-auto/disk|grub-installer/bootdev", text):
+            failures.append(f"disk: {question} runs debconf-set or debconf-set-selections and names partman-auto/disk or grub-installer/bootdev, so it may change the target disk where the checks can't see it")
+    field = preseed.header_field("OS disk") or ""
+    match = re.match(r"^(/dev/[a-z]+),\s+at least\s+(\d+)\s+GiB\b", field)
+    # Determine if the header doesn't give the disk and its minimum size
+    if not match:
+        failures.append(f"disk: header 'OS disk' is '{field}', expected '<disk>, at least N GiB'")
+        return
+    # Determine if the header names another disk
+    if match.group(1) != disk:
+        failures.append(f"disk: header OS disk is {match.group(1)} but partman-auto/disk is {disk}")
+        return
+    guard = preseed.get("partman/early_command", "")
+    name = disk[len("/dev/"):]
+    # Determine if there's no guard reading the disk's size
+    if f"/sys/block/{name}/size" not in guard:
+        failures.append(f"disk: partman/early_command doesn't check /sys/block/{name}/size, so nothing stops the install if {disk} is the wrong disk")
+        return
+    problems = guard_command_problems(guard)
+    # Determine if the guard runs commands by path, or ones worked out at run time
+    if problems:
+        # Iterate over the problems; don't run a guard that could reach past the test's PATH
+        for problem in problems:
+            failures.append(f"disk: the guard in partman/early_command {problem}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}, by name")
+        return
+    check_guard(guard, name, int(match.group(2)), failures)
+
+
+def guard_command_problems(guard):
+    """Return the guard's commands that name a path or are worked out at run time, which the test's PATH can't contain.
+
+    Reads every simple command, and every command inside a "$(...)" or
+    backquotes, with the shell reader; skips assignments and the command,
+    exec and builtin prefixes to find the command name. Also refuses what
+    would let the guard reach the test machine's real /sys, because only
+    literal absolute "/sys/..." paths are rewritten into the fake tree: a
+    change of directory (cd, pushd, popd), "/sys" not followed by "/" (as in
+    "d=/sys"), and a relative "sys/" path.
+    """
+    problems = []
+    # Iterate over each "sys" path component; each must start a literal absolute "/sys/" path
+    for match in re.finditer(r"(?<![\w-])sys(?![\w-])", guard):
+        start, end = match.span()
+        before = guard[start - 2] if start >= 2 else " "
+        # Determine if it isn't "/sys/" after a word boundary (so not "d=/sys", "sys/", "/./sys/" or "../sys")
+        if not (start >= 1 and guard[start - 1] == "/" and before in " \t\n;&|()<>\"'`=" and guard[end:end + 1] == "/"):
+            problems.append("names sys other than in a literal absolute /sys/ path (for example \"d=/sys\", \"sys/\" or \"/./sys/\"), which the test can't redirect to its fake /sys")
+            break
+    pending = [guard]
+    # Iterate over the guard and the substitutions found in it
+    while pending:
+        text = pending.pop(0)
+        # Try to read the text; check_shell reports a guard it can't read
+        try:
+            commands = split_commands(text)
+            # Success
+        except ShellError as error:
+            # Failure; report it here too, because the guard isn't run
+            problems.append(f"has {error}, which the checks can't analyse")
+            continue
+        # Iterate over the commands
+        for command in commands:
+            # Iterate over the words and redirection targets; queue their substitutions
+            for word in command.words + [target.text for _operator, target in command.redirects]:
+                pending.extend(substitutions(word))
+            index = leading_assignments(command.words)
+            # Iterate over the prefixes and their options
+            while index < len(command.words) and command.words[index] in ("command", "exec", "builtin"):
+                index += 1
+                # Iterate over the prefix's options
+                while index < len(command.words) and command.words[index].startswith("-") and command.words[index] != "-v":
+                    index += 1
+                # Determine if it's "command -v", which only looks a name up
+                if index < len(command.words) and command.words[index] == "-v":
+                    index = len(command.words)
+            # Determine if no command name is left
+            if command.kind != "simple" or index >= len(command.words):
+                continue
+            word, token = command.words[index], command.tokens[index]
+            # Determine if the command changes directory, which the fake /sys can't follow
+            if word in ("cd", "pushd", "popd"):
+                problems.append(f"changes directory with '{word}', which the test can't follow into its fake /sys")
+            # ElseIf determine if the name is a path or is worked out at run time
+            elif "/" in word:
+                problems.append(f"runs '{word}' by its path")
+            elif token.expands:
+                problems.append(f"runs '{word}', a command name worked out at run time")
+    return problems
+
+
+@functools.lru_cache(maxsize=None)
+def sandbox_prefix():
+    """Return the command words that run the guard in new network, IPC and UTS namespaces, or [] if they're unavailable.
+
+    As root: unshare, then setpriv to the user nobody. Otherwise: unshare
+    with a new user namespace. Each form is tried once with "true" first,
+    so a machine without them falls back to the plain run.
+    """
+    unshare = shutil.which("unshare", path="/usr/bin:/bin:/usr/sbin:/sbin")
+    setpriv = shutil.which("setpriv", path="/usr/bin:/bin:/usr/sbin:/sbin")
+    # Determine if unshare is missing
+    if not unshare:
+        return []
+    # Determine if the checks run as root
+    if os.geteuid() == 0:
+        # Determine if setpriv is missing; the plain run drops to nobody itself
+        if not setpriv:
+            return []
+        import pwd  # pylint: disable=import-outside-toplevel
+        nobody = pwd.getpwnam("nobody")
+        prefix = [unshare, "--net", "--ipc", "--uts", "--", setpriv, f"--reuid={nobody.pw_uid}",
+                  f"--regid={nobody.pw_gid}", "--clear-groups", "--no-new-privs"]
+    else:
+        prefix = [unshare, "--user", "--net", "--ipc", "--uts", "--"]
+    # Try the prefix once
+    try:
+        works = subprocess.run(prefix + ["/bin/sh", "-c", "exit 0"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=GUARD_TIMEOUT, check=False).returncode == 0
+        # Success
+    except (OSError, subprocess.TimeoutExpired):
+        # Failure; namespaces aren't available
+        works = False
+    return prefix if works else []
+
+
+def run_guard(guard, name, sectors, others=None):
+    """Run the guard against a fake /sys; return (exit code, or None if it timed out; whether it stopped; commands not found).
+
+    others, if given, maps more disk names to their sizes in sectors, for a
+    guard that also reads other disks. Literal absolute /sys/ paths are
+    rewritten into the fake tree; guard_command_problems refuses any other
+    way of reaching /sys (cd, a bare "/sys", a relative "sys/") before the
+    guard runs, so the result doesn't depend on the test machine. Limit:
+    only plain forms are recognised; a path built with quotes (/s'y's/), a
+    backslash, glob characters (/s?s/, /*/block) or a command such as tr
+    isn't, so such a guard could still read the real /sys. Low risk, because
+    the guards are our own; review guards for such forms.
+
+    The guard runs under /bin/sh with an empty environment except a PATH of
+    stubs (sleep, logger) and links to GUARD_TOOLS, in a new session that is
+    killed after GUARD_TIMEOUT seconds. When the checks run as root, it runs
+    as the user nobody instead. Where unshare works, it also runs in new
+    network, IPC and UTS namespaces, so it has no network. Commands the shell
+    reports as "not found" are returned even if the guard hides their exit
+    127 (for example with "|| true").
+    """
+    with tempfile.TemporaryDirectory() as work:
+        os.makedirs(os.path.join(work, "sys", "block"))
+        # Iterate over the disks; write each one's size
+        for disk, size in [(name, sectors)] + sorted((others or {}).items()):
+            # Determine if the disk should exist
+            if size is not None:
+                # Disk exists; write its size
+                block = os.path.join(work, "sys", "block", disk)
+                os.makedirs(block)
+                with open(os.path.join(block, "size"), "w", encoding="ascii") as handle:
+                    handle.write(f"{size}\n")
+        bin_dir = os.path.join(work, "bin")
+        state = os.path.join(work, "state")
+        os.makedirs(bin_dir)
+        os.makedirs(state)
+        marker = os.path.join(state, "stopped")
+        # Stub sleep: record that the guard stopped, and fail so its wait loop ends
+        with open(os.path.join(bin_dir, "sleep"), "w", encoding="ascii") as handle:
+            handle.write(f"#!/bin/sh\n: > '{marker}'\nexit 1\n")
+        # Stub logger: the installer's logger isn't needed here
+        with open(os.path.join(bin_dir, "logger"), "w", encoding="ascii") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(bin_dir, "sleep"), 0o755)
+        os.chmod(os.path.join(bin_dir, "logger"), 0o755)
+        # Iterate over the allowed tools; link each into the stub folder
+        for tool in GUARD_TOOLS:
+            path = shutil.which(tool, path="/usr/bin:/bin")
+            # Determine if the tool exists on this machine
+            if path:
+                os.symlink(path, os.path.join(bin_dir, tool))
+        options = {}
+        prefix = sandbox_prefix()
+        # Determine if the checks run as root; drop to nobody for the guard (setpriv does it when the prefix is used)
+        if os.geteuid() == 0:
+            import pwd  # pylint: disable=import-outside-toplevel
+            nobody = pwd.getpwnam("nobody")
+            os.chmod(work, 0o755)
+            os.chown(state, nobody.pw_uid, nobody.pw_gid)
+            # Determine if there's no prefix to drop privileges
+            if not prefix:
+                options = {"user": nobody.pw_uid, "group": nobody.pw_gid, "extra_groups": []}
+        command = re.sub(r"(?<![\w./-])/sys(?=/)", lambda _match: os.path.join(work, "sys"), guard)
+        environment = {"PATH": bin_dir, "HOME": state, "LC_ALL": "C"}
+        errors = os.path.join(work, "stderr")
+        with open(errors, "w", encoding="utf-8") as handle:
+            process = subprocess.Popen(prefix + ["/bin/sh", "-c", command], env=environment, cwd=state,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=handle,
+                                       start_new_session=True, **options)
+        # Try to wait for the guard
+        try:
+            code = process.wait(timeout=GUARD_TIMEOUT)
+            # Success
+        except subprocess.TimeoutExpired:
+            # Failure; the guard is still running
+            code = None
+        # Try to kill anything the guard left running in its session
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            # Success
+        except (ProcessLookupError, PermissionError):
+            # Failure; nothing was left
+            pass
+        process.wait()
+        with open(errors, encoding="utf-8", errors="replace") as handle:
+            # The shell (dash) reports "/bin/sh: 1: <name>: not found"
+            missing = sorted(set(re.findall(r"^\S*sh: (?:\d+: )?(.+?): not found$", handle.read(), re.MULTILINE)))
+        return code, os.path.exists(marker), missing
+
+
+def check_guard(guard, name, gib, failures):
+    """The guard stops for a missing or too-small disk and lets a big enough one through.
+
+    A guard that also reads another disk's size (for example to check that
+    two RAID-1 drives aren't visible on their own) must also stop
+    when that disk is as big as the minimum, and let a 10 GiB one through.
+    """
+    minimum = gib * 1024 * 1024 * 2
+    # Build the cases: (description, sectors, other disks, should stop)
+    cases = [
+        (f"a missing /dev/{name}", None, None, True),
+        (f"a 10 GiB /dev/{name}", 10 * 1024 * 1024 * 2, None, True),
+        (f"a /dev/{name} one sector under {gib} GiB", minimum - 1, None, True),
+        (f"a {gib} GiB /dev/{name}", minimum, None, False)]
+    # Iterate over the other disks whose size the guard reads
+    for other in sorted(set(re.findall(r"/sys/block/([a-z]+)/size", guard)) - {name}):
+        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", minimum, {other: minimum}, True))
+        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", minimum, {other: 10 * 1024 * 1024 * 2}, False))
+    # Iterate over the cases
+    for description, sectors, others, should_stop in cases:
+        code, stopped, missing = run_guard(guard, name, sectors, others)
+        # Determine if the shell reported a command it couldn't find, whatever the exit code
+        if missing and code != 127:
+            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide ('{', '.join(missing)}') for {description}, and hides its exit 127; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
+        # Determine if the guard didn't finish
+        if code is None:
+            failures.append(f"disk: the guard in partman/early_command didn't finish within {GUARD_TIMEOUT} s for {description}; it must wait with sleep (which the test replaces), not a busy loop or another blocking command")
+        # ElseIf determine if the guard used a command the test doesn't provide
+        elif code == 127:
+            failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for {description}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
+        # ElseIf determine if the guard should have stopped but didn't
+        elif should_stop and (code == 0 or not stopped):
+            failures.append(f"disk: the guard in partman/early_command doesn't stop for {description} (exit {code}, waited: {stopped})")
+        # ElseIf determine if the guard stopped a good disk
+        elif not should_stop and (code != 0 or stopped):
+            failures.append(f"disk: the guard in partman/early_command stops for {description} (exit {code}, waited: {stopped})")
+
+
+def echo_writes(commands):
+    """Return ({path: [lines]}, {(command index, redirection index)}) for the files written with echo.
+
+    Understands, at the top level and after ";" or at the start only,
+    "echo 'text' > path" (or >>) and a group of plain echo commands,
+    "{ echo 'a'; echo 'b'; } > path". An echo with an option, a backslash
+    or an expansion isn't read. The second value lists the redirections it
+    read, so other writes can be told apart.
+    """
+    files = {}
+    used = set()
+    # plain function; return the text of an "echo <text>" with no redirection, or None
+    def plain(command):
+        # Determine if the command is exactly echo and one fixed argument
+        if command.kind == "simple" and len(command.words) == 2 and command.words[0] == "echo" and not command.tokens[0].quoted \
+                and not command.redirects and not command.tokens[1].expands and "\\" not in command.words[1] and not command.words[1].startswith("-"):
+            return command.words[1]
+        return None
+    # Iterate over the commands; keep the top-level echo writes
+    for index, command in enumerate(commands):
+        # Determine if the command isn't a top-level, unconditional command with one redirection
+        if command.depth != 0 or command.before not in ("start", ";") or len(command.redirects) != 1:
+            continue
+        operator, target = command.redirects[0]
+        # Determine if the redirection isn't a plain write
+        if operator not in (">", ">>") or target.expands:
+            continue
+        # Determine what kind of command writes
+        if command.kind == "simple":
+            echo = Command("simple", "", 0)
+            echo.words, echo.tokens = command.words, command.tokens
+            lines = [plain(echo)]
+        elif command.kind == "{" and command.children:
+            lines = [plain(child) for child in command.children]
+        else:
+            continue
+        # Determine if any line isn't a plain echo
+        if None in lines:
+            continue
+        # Determine if the redirection truncates the file
+        path = normalise(target.text)
+        if operator == ">":
+            files[path] = []
+        files.setdefault(path, []).extend(lines)
+        used.add((index, 0))
+    return files, used
+
+
+def touch_allowed(base, arguments, written):
+    """Return True if the command is one that may touch SSH or APT configuration: mkdir -p of sshd_config.d, or a safe chmod of a file the echo writes created."""
+    arguments = [normalise(argument) for argument in arguments]
+    # Determine if it's mkdir -p of the drop-in folder
+    if base == "mkdir" and any(not argument.startswith("-") for argument in arguments) \
+            and all(argument in ("-p", "/target/etc/ssh/sshd_config.d") for argument in arguments):
+        return True
+    # Determine if it's a chmod, not group- or world-writable, of a file the echo writes created
+    if base == "chmod" and len(arguments) == 2 and re.match(r"^0?[0-7]{3}$", arguments[0]) \
+            and int(arguments[0], 8) & 0o022 == 0 and arguments[1] in written:
+        return True
+    return False
+
+
+def check_config_writes(preseed, failures):
+    """Nothing touches SSH or APT configuration except the echo writes the checks read."""
+    # Iterate over the command settings
+    for question in COMMAND_SETTINGS:
+        commands = preseed.commands(question)
+        # Determine if the setting is absent or can't be read; check_shell reports the latter
+        if not commands:
+            continue
+        written, used = echo_writes(commands) if question == "preseed/late_command" else ({}, set())
+        # Iterate over the commands
+        for index, command in enumerate(commands):
+            # Iterate over the redirections
+            for number, (operator, target) in enumerate(command.redirects):
+                # Determine if the redirection writes protected configuration in a form that isn't read
+                path = normalise(target.text)
+                if PROTECTED.search(path) and not ((index, number) in used and (SSH_DROPIN.match(path) or APT_FILE.match(path))):
+                    failures.append(f"config: {question} writes {target.text} with '{operator}' in a form the checks don't read; only a top-level echo, or a {{ echo ...; }} group, may write an sshd_config.d/*.conf drop-in or an apt.conf.d file, and nothing may write /etc/apt/apt.conf")
+            # Determine if the command is compound
+            if command.kind != "simple":
+                continue
+            hits = [word for word in command.words if PROTECTED.search(normalise(word))]
+            # Determine if the command names protected configuration
+            if not hits:
+                continue
+            base, arguments = command_name(command.words)
+            # Determine if the command isn't one that may touch it
+            if not touch_allowed(base, arguments, written):
+                failures.append(f"config: {question} runs '{shorten(command.words)}' on {hits[0]}; only the echo writes the checks read, 'mkdir -p' of sshd_config.d, and a chmod (not group- or world-writable) of a file those writes made may touch SSH or APT configuration")
+
+
+def check_ssh(preseed, failures):
+    """SSH accepts keys only and root by key only."""
+    tasks = preseed.get("tasksel/first", "")
+    packages = preseed.get("pkgsel/include", "").split()
+    installed = "ssh-server" in [task.strip() for task in tasks.split(",")] or "openssh-server" in packages
+    # Iterate over the openssh-server questions and the values they need; checked whenever they're set
+    for question, value in (("openssh-server/permit-root-login", "true"), ("openssh-server/password-authentication", "false")):
+        # Determine if the question isn't preseeded to the safe value
+        if (installed or preseed.get(question) is not None) and preseed.get(question) != value:
+            failures.append(f"ssh: {question} is '{preseed.get(question)}', expected '{value}'")
+    # Determine if no SSH server is installed
+    if not installed:
+        return
+    commands = preseed.commands("preseed/late_command")
+    # Determine if late_command can't be read; check_shell reports it
+    if commands is None:
+        return
+    files, _used = echo_writes(commands)
+    dropins = {path: lines for path, lines in files.items() if SSH_DROPIN.match(path)}
+    # Determine if late_command writes no drop-in
+    if not dropins:
+        failures.append("ssh: preseed/late_command writes no /target/etc/ssh/sshd_config.d/*.conf drop-in with echo")
+        return
+    # Collect each keyword's first value, because sshd uses the first one it reads
+    settings = {}
+    # Iterate over the drop-ins in the order sshd reads them
+    for path in sorted(dropins):
+        # Iterate over the lines; keep the first value of each keyword
+        for line in dropins[path]:
+            text = line.strip()
+            # Determine if the line is blank or a comment
+            if not text or text.startswith("#"):
+                continue
+            match = re.match(r"^([^\s=]+)(?:\s*=\s*|\s+)?(.*)$", text)
+            keyword = match.group(1).lower()
+            keyword = SSH_ALIASES.get(keyword, keyword)
+            # Determine if the line starts a Match block or includes another file
+            if keyword in ("match", "include"):
+                failures.append(f"ssh: {os.path.basename(path)} has '{text}'; the checks don't evaluate Match or Include, so the drop-in must not use them")
+                continue
+            settings.setdefault(keyword, match.group(2).strip().strip('"').lower())
+    # Iterate over the settings; PermitEmptyPasswords may be left out, because sshd's default is no
+    for keyword, allowed in (("PermitRootLogin", ("prohibit-password", "without-password", "no")), ("PasswordAuthentication", ("no",)), ("KbdInteractiveAuthentication", ("no",)), ("PermitEmptyPasswords", ("no", None))):
+        value = settings.get(keyword.lower())
+        # Determine if the setting is missing or unsafe
+        if value not in allowed:
+            failures.append(f"ssh: the drop-in sets {keyword} to {value!r}, expected {' or '.join(filter(None, allowed))}")
+
+
+def check_updates(preseed, failures):
+    """unattended-upgrades installs every update from the release daily and never reboots."""
+    # Determine if unattended-upgrades isn't installed
+    if preseed.get("pkgsel/update-policy") != "unattended-upgrades" and "unattended-upgrades" not in preseed.get("pkgsel/include", "").split():
+        failures.append(f"updates: pkgsel/update-policy is '{preseed.get('pkgsel/update-policy')}' and pkgsel/include lacks unattended-upgrades, so nothing installs updates")
+    # Determine if the package's own switch is turned off
+    if preseed.get("unattended-upgrades/enable_auto_updates") == "false":
+        failures.append("updates: unattended-upgrades/enable_auto_updates is false")
+    # Iterate over every setting; nothing may set automatic reboots to anything but false or 0
+    for question, (_owner, _kind, value, number) in preseed.settings.items():
+        # Iterate over the Automatic-Reboot values in the setting
+        for found in re.findall(r'automatic-reboot(?![\w-])\s*"?([^";\s]*)', value, re.IGNORECASE):
+            # Determine if the value isn't clearly off
+            if found.lower() not in ("false", "0"):
+                failures.append(f"updates: {question} (line {number}) turns on Unattended-Upgrade::Automatic-Reboot, or doesn't clearly turn it off ('{found}')")
+    # Iterate over the command settings; no command may name the update packages or units (systemctl disable or mask, apt-get purge)
+    for question in COMMAND_SETTINGS:
+        commands = preseed.commands(question) or []
+        _files, used = echo_writes(commands)
+        # Collect the echo commands whose writes the checks read; their text is checked below
+        read = set()
+        # Iterate over the read writes; keep the command and the echo commands in its group
+        for index, _number in used:
+            read.add(id(commands[index]))
+            read.update(id(child) for child in commands[index].children)
+        # Iterate over the other simple commands
+        for command in commands:
+            # Determine if the command is compound, or an echo write the checks read
+            if command.kind != "simple" or id(command) in read:
+                continue
+            # Words that name SSH or APT configuration are left to check_config_writes
+            names = [word for word in command.words if UPDATES_NAMES.search(word) and not PROTECTED.search(normalise(word))]
+            # Determine if the command names an update package or unit
+            if names:
+                failures.append(f"updates: {question} runs '{shorten(command.words)}', which names '{names[0]}'; nothing may stop, mask, remove or change unattended-upgrades or the apt-daily units")
+    commands = preseed.commands("preseed/late_command")
+    # Determine if late_command can't be read; check_shell reports it
+    if commands is None:
+        return
+    files, _used = echo_writes(commands)
+    configs = sorted(path for path in files if APT_FILE.match(path))
+    # Determine if late_command writes no APT configuration
+    if not configs:
+        failures.append("updates: preseed/late_command writes no /target/etc/apt/apt.conf.d/ file with echo")
+        return
+    # Collect the settings by lower-case key, as APT compares them; later files and later lines win
+    values = {}
+    patterns = []
+    # Iterate over the files in the order APT reads them
+    for path in configs:
+        name = os.path.basename(path)
+        in_patterns = False
+        # Iterate over the lines
+        for line in files[path]:
+            text = line.strip()
+            # Determine if the line is blank or a comment
+            if not text or text.startswith("//"):
+                continue
+            # Determine if the line is inside the Origins-Pattern list
+            if in_patterns:
+                # Determine if the list ends, or the line is one pattern
+                if text in ("};", "}"):
+                    in_patterns = False
+                elif re.match(r'^"[^"]*";$', text):
+                    patterns.append(text[1:-2])
+                else:
+                    failures.append(f"updates: {name} has '{text}' in Origins-Pattern; the checks read only one \"pattern\"; per line")
+                continue
+            # Determine if the line opens the Origins-Pattern list
+            if re.match(r"^Unattended-Upgrade::Origins-Pattern\s*\{$", text, re.IGNORECASE):
+                in_patterns = True
+                continue
+            match = re.match(r'^([A-Za-z0-9:_-]+)\s+"([^"]*)"\s*;$', text)
+            # Determine if the line isn't a simple setting
+            if not match:
+                failures.append(f"updates: {name} has '{text}', which isn't a form the checks read (a 'Name \"value\";' setting, a // comment, or the Origins-Pattern list)")
+                continue
+            key = match.group(1).lower()
+            # Determine if the key is one the checks don't know
+            if key not in APT_KEYS:
+                failures.append(f"updates: {name} sets {match.group(1)}, which the checks don't know; add it to APT_KEYS in Tests/Linux/Debian/pscheck.py only after checking it doesn't stop updates or turn on reboots")
+                continue
+            values[key] = (match.group(2), name)
+        # Determine if the list is never closed
+        if in_patterns:
+            failures.append(f"updates: {name} doesn't close its Origins-Pattern list")
+    # Iterate over the settings that must be daily
+    for key in ("APT::Periodic::Update-Package-Lists", "APT::Periodic::Unattended-Upgrade"):
+        value, name = values.get(key.lower(), (None, None))
+        # Determine if the setting is missing or not daily
+        if value != "1":
+            failures.append(f"updates: {key} is {value!r} in the late_command APT files, expected \"1\"")
+        # ElseIf determine if a file the package writes later would override it
+        elif name < "50unattended-upgrades":
+            failures.append(f"updates: {key} is set in {name}, which APT reads before the package's 20auto-upgrades or 50unattended-upgrades; name it 52... or later")
+    value, name = values.get("unattended-upgrade::automatic-reboot", (None, None))
+    # Determine if automatic reboots aren't explicitly off
+    if value is None or value.lower() not in ("false", "0"):
+        failures.append(f"updates: Unattended-Upgrade::Automatic-Reboot is {value!r}, expected \"false\"")
+    # ElseIf determine if the setting is read before the package's file
+    elif name < "50unattended-upgrades":
+        failures.append(f"updates: Unattended-Upgrade::Automatic-Reboot is set in {name}, which APT reads before 50unattended-upgrades; name it 52... or later")
+    release = re.match(r"^Debian\s+(\d+)", preseed.header_field("Version") or "")
+    codename = CODENAMES.get(release.group(1)) if release else None
+    # Determine if the release is known
+    if codename:
+        # Iterate over the suites unattended-upgrades must cover
+        for suite in (codename, codename + "-security", codename + "-updates"):
+            label = "Debian-Security" if suite.endswith("-security") else "Debian"
+            allowed = {"origin=Debian", f"codename={suite}", f"label={label}"}
+            # Determine if no pattern covers the suite with nothing but fields Debian's archive matches
+            if not any({"origin=Debian", f"codename={suite}"} <= set(pattern.split(",")) <= allowed for pattern in patterns):
+                failures.append(f"updates: no Unattended-Upgrade::Origins-Pattern covers origin=Debian,codename={suite} (with at most label={label})")
+
+
+def check_firewall(preseed, failures):
+    """Firewall commands that work during the install."""
+    # Iterate over the command settings
+    for question in COMMAND_SETTINGS:
+        # Iterate over the simple commands
+        for command in preseed.commands(question) or []:
+            # Determine if the command is compound
+            if command.kind != "simple":
+                continue
+            words = command.words
+            names = [os.path.basename(word) for word in words]
+            # Determine if the command is firewall-cmd, which needs the running service
+            if "firewall-cmd" in names:
+                failures.append(f"firewall: 'firewall-cmd' in {question} (the firewall service isn't running during the install)")
+            # Determine if the command is firewall-offline-cmd
+            if "firewall-offline-cmd" in names:
+                # Determine if it has the option that doesn't exist
+                if "--permanent" in words:
+                    failures.append(f"firewall: 'firewall-offline-cmd --permanent' in {question} (no such option)")
+                # Determine if it runs in the installer instead of the installed system
+                if names[leading_assignments(words)] == "firewall-offline-cmd":
+                    failures.append(f"firewall: 'firewall-offline-cmd' in {question} runs in the installer; use 'in-target firewall-offline-cmd'")
+
+
+# OpenZFS ignores a zfs_arc_max below 64 MiB (zfs(4), OpenZFS 2.2)
+ARC_FLOOR = 67108864
+# The packages that install OpenZFS on Debian; zfsutils-linux recommends zfs-dkms, which the installer installs with it
+ZFS_PACKAGES = ("zfs-dkms", "zfsutils-linux")
+
+
+def debian_package(word):
+    """Return a package argument without its architecture, version or release (zfsutils-linux:amd64 gives zfsutils-linux)."""
+    return re.split(r"[:=/]", word, maxsplit=1)[0]
+
+
+def arc_ok(value):
+    """Return True if a zfs_arc_max value is a whole number of bytes that OpenZFS honours (at least 64 MiB)."""
+    return bool(re.match(r"^[1-9][0-9]*$", value or "")) and int(value) >= ARC_FLOOR
+
+
+def check_zfs(preseed, failures):
+    """OpenZFS with DKMS: kernel headers, the contrib component and an ARC cap (lab improvements plan)."""
+    packages = [debian_package(word) for word in preseed.get("pkgsel/include", "").split()]
+    late = preseed.commands("preseed/late_command") or []
+    # Iterate over late_command's simple commands; add what apt-get, apt or aptitude installs (in-target or not)
+    for command in late:
+        # Determine if the command is compound
+        if command.kind != "simple":
+            continue
+        base, arguments = command_name(command.words)
+        # Determine if the command installs packages
+        if base in ("apt-get", "apt", "aptitude") and "install" in arguments:
+            packages += [debian_package(word) for word in arguments if not word.startswith("-") and word != "install"]
+    # The kernel command line overrides modprobe.d; iterate over the settings' raw lines
+    for line in preseed.raw:
+        # Iterate over the zfs.zfs_arc_max values on lines that aren't comments
+        for value in [] if line.startswith("#") else re.findall(r"\bzfs\.zfs_arc_max=([^\s'\";]*)", line):
+            # Determine if the value isn't a cap OpenZFS honours
+            if not arc_ok(value):
+                failures.append(f"zfs: the kernel command line sets zfs.zfs_arc_max={value}, which overrides modprobe.d and isn't a cap of at least 64 MiB")
+    names = [name for name in ZFS_PACKAGES if name in packages]
+    # Determine if the preseed doesn't install ZFS
+    if not names:
+        return
+    name = names[0]
+    # Determine if the kernel headers are missing, so a new kernel would get no module
+    if "linux-headers-amd64" not in packages:
+        failures.append(f"zfs: pkgsel/include has {name} but not linux-headers-amd64, so DKMS can't build the module for a new kernel and it would boot without ZFS")
+    # Determine if the contrib component, where ZFS lives, isn't turned on
+    if preseed.get("apt-setup/contrib") != "true":
+        failures.append(f"zfs: pkgsel/include has {name}, which is in contrib, but apt-setup/contrib is {preseed.get('apt-setup/contrib')!r}, not 'true'")
+    written, used = echo_writes(late)
+    # Iterate over the command settings; only the echo writes the checks read may change modprobe.d
+    for question in COMMAND_SETTINGS:
+        commands = preseed.commands(question) or []
+        # Iterate over the commands and their redirections
+        for index, command in enumerate(commands):
+            targets = [(number, normalise(target.text)) for number, (_operator, target) in enumerate(command.redirects)]
+            # Determine if a redirection writes modprobe.d in a form the checks don't read
+            if any("modprobe.d" in path and not (question == "preseed/late_command" and (index, number) in used) for number, path in targets) \
+                    or (command.kind == "simple" and any("modprobe.d" in normalise(word) for word in command.words)):
+                failures.append(f"zfs: {question} runs '{shorten(command.words) if command.words else command.kind}' on modprobe.d; only the top-level echo writes the checks read may change it")
+    # modprobe reads its folder's files in name order, and the last zfs_arc_max it passes wins
+    folder = "/target/etc/modprobe.d/"
+    paths = sorted((path for path in written if path.startswith(folder) and path.endswith(".conf")), key=os.path.basename)
+    arc = None
+    # Iterate over the lines of the echo-written modprobe.d files, in reading order
+    for line in (line for path in paths for line in written[path]):
+        words = line.split()
+        # Determine if the line sets options for zfs; keep its last zfs_arc_max
+        if words[:2] == ["options", "zfs"]:
+            arc = next((word.partition("=")[2] for word in reversed(words[2:]) if word.startswith("zfs_arc_max=")), arc)
+    lines = written.get("/target/etc/modprobe.d/zfs.conf", [])
+    # Determine if zfs.conf doesn't cap the ARC, or a later line or file leaves it uncapped
+    if not any(re.match(r"^options\s+zfs\s+(.*\s)?zfs_arc_max=[1-9][0-9]*(\s|$)", line.strip()) for line in lines) \
+            or not arc_ok(arc):
+        failures.append(f"zfs: late_command doesn't echo 'options zfs zfs_arc_max=<bytes>' (at least 64 MiB) into /target/etc/modprobe.d/zfs.conf as the last value read (got {arc!r}), so the ARC would take half of the RAM")
+
+
+def check_syntax(preseed, failures):
+    """Guard against differences between the installer's parser and debconf's."""
+    # Determine if the file has carriage returns
+    if preseed.has_cr:
+        failures.append("syntax: the file has CRLF line endings; use LF")
+    # Iterate over the raw lines
+    for number, line in enumerate(preseed.raw, 1):
+        # Determine if the line is a column-1 comment or blank
+        if line.startswith("#") or line.strip() == "":
+            continue
+        # Determine if the line is an indented comment
+        if line.lstrip().startswith("#"):
+            failures.append(f"syntax: line {number} is an indented comment, which the installer reads as a setting")
+            continue
+        body = line[:-1] if line.endswith("\\") else line
+        # Determine if a backslash is followed by spaces at the end of the line
+        if re.search(r"\\\s+$", line):
+            failures.append(f"syntax: line {number} has spaces after its final backslash, so it doesn't continue on the next line")
+        # ElseIf determine if the line has a backslash that isn't a line continuation
+        elif "\\" in body:
+            failures.append(f"syntax: line {number} has a backslash that isn't at the end of the line")
+        # Determine if the line has characters the installer's parser expands as file names
+        if re.search(r"[*?\[]", line):
+            failures.append(f"syntax: line {number} has '*', '?' or '[', which the installer's parser expands as file names")
+        # Determine if a continued line is followed by a comment or blank line
+        if line.rstrip().endswith("\\") and number < len(preseed.raw):
+            following = preseed.raw[number]
+            # Determine if the next line is blank or a comment
+            if following.strip() == "" or following.lstrip().startswith("#"):
+                failures.append(f"syntax: line {number} ends with a backslash but line {number + 1} is blank or a comment, which the two parsers join differently")
+    # Iterate over the problems found while parsing
+    for problem in preseed.problems:
+        failures.append(problem)
+    # Iterate over the questions set more than once
+    for question, first, second in preseed.duplicates:
+        failures.append(f"duplicate: {question} is set on line {first} and again on line {second}; the last one wins")
+
+
+def lint(preseed):
+    """Run every policy and regression check; return the failures."""
+    failures = []
+    check_syntax(preseed, failures)
+    check_shell(preseed, failures)
+    check_requirements(preseed, failures)
+    check_passwords(preseed, failures)
+    check_https(preseed, failures)
+    check_network(preseed, failures)
+    check_disk(preseed, failures)
+    check_lvm_size(preseed, failures)
+    check_config_writes(preseed, failures)
+    check_ssh(preseed, failures)
+    check_updates(preseed, failures)
+    check_firewall(preseed, failures)
+    check_zfs(preseed, failures)
+    return failures
+
+
+def main(argv):
+    """Run a subcommand; see the module docstring."""
+    # Determine if the arguments are wrong
+    if len(argv) < 2 or argv[0] not in ("version", "extract", "lint"):
+        # Arguments are wrong; print the usage and return 2
+        print(__doc__, file=sys.stderr)
+        return 2
+    preseed = Preseed(argv[1])
+    # Determine if the subcommand is version
+    if argv[0] == "version":
+        # Try to print the release
+        try:
+            print(version(preseed))
+            # Success
+        except ValueError as error:
+            # Failure; report it and return 1
+            print(error, file=sys.stderr)
+            return 1
+        # Return
+        return 0
+    # Determine if the subcommand is extract
+    if argv[0] == "extract":
+        # Iterate over the command settings; write each to its own file
+        for question, file_name in COMMAND_SETTINGS.items():
+            text = preseed.get(question)
+            # Determine if the setting is present
+            if text:
+                path = os.path.join(argv[2], file_name)
+                with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(f"# {question}\n{text}\n")
+                print(f"sh {path}")
+        # Return
+        return 0
+    failures = lint(preseed)
+    # Iterate over the failures; print each
+    for failure in failures:
+        print(failure)
+    # Return 1 if anything failed
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

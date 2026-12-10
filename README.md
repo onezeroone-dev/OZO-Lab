@@ -3,6 +3,8 @@
 ## Description
 This repository holds the build files for the One Zero One (OZO) Lab: a disposable Active Directory test lab with two Hyper-V virtual machines (VMs), a domain controller (`dc.contoso.com`) and a Windows 11 client. The files are Windows Setup answer files and PowerShell scripts. They're copied onto two custom installer ISOs, which then build each VM without anyone at the keyboard.
 
+The repository also holds installer files for two Linux VMs, the OZO Linux Lab. No OZO Lab tool uses them yet; see [The Linux installer files](#the-linux-installer-files).
+
 The lab is for anyone who wants a real Active Directory domain to learn on or test against, on a single Windows computer with Hyper-V. The [OZO Lab series](https://onezeroone.dev/ozo-lab-part-i-introduction/) explains it step by step.
 
 You don't usually download this repository yourself: `ozo-lab-implement-prerequisites -Customization` downloads the release it was tested with and checks it. This README describes what the release contains, what the builds do, and what to expect while the VMs install.
@@ -47,12 +49,14 @@ Steps 1 and 2 can be done once, by one person, who then hands the two custom ISO
 |`Builds/Client/Autounattend.xml`|The client's Windows Setup answer file. It joins the client to `contoso.com`.|
 |`Builds/Client/OZO AD Lab/specialize-synchronous.ps1`|Runs once during Windows Setup: installs the pinned NuGet package provider, sets the execution policy and enables the local Administrator account.|
 |`Builds/Client/OZO AD Lab/oobesystem-synchronous.ps1`|Runs at the first logon: sets the first-logon policies, waits for the domain controller, joins the domain if Setup didn't, installs the OZO modules and restarts, then once more after that startup if it joined.|
+|`Builds/AlmaLinux/ozo-linux-lab-almalinux-10-vm.cfg`|The kickstart (installer answer file) for the Linux lab's AlmaLinux 10 VM.|
+|`Builds/Debian/ozo-linux-lab-debian-13-vm.cfg`|The preseed (installer answer file) for the Linux lab's Debian 13 VM.|
 |`ISO`, `WIM`|Empty working folders that `ozo-ad-lab-customize-isos` uses while it builds the ISOs. `ozo-lab-implement-prerequisites` adds a `Mount` folder beside them.|
 |`Media`|Diagrams and screenshots of the lab.|
-|`Tests`|Static tests for the build files; see [Running the tests](#running-the-tests).|
+|`Tests`|Static tests for the build files, with the Linux ones in `Tests/Linux`; see [Running the tests](#running-the-tests). The release archive leaves this folder out.|
 |`SECURITY.md`|How to report a security problem, and the risks the lab accepts by design.|
 
-On each ISO, the build files are in the `OZO AD Lab` folder. Windows Setup copies that folder to `C:\ProgramData\OZO AD Lab` in the VM, and each script writes its log (a PowerShell transcript) there. The answer files expect the ISO in the VM's first DVD drive, `D:`, which is what `ozo-lab-create-vms` sets up.
+On each Windows ISO, the build files are in the `OZO AD Lab` folder. Windows Setup copies that folder to `C:\ProgramData\OZO AD Lab` in the VM, and each script writes its log (a PowerShell transcript) there. The answer files expect the ISO in the VM's first DVD drive, `D:`, which is what `ozo-lab-create-vms` sets up.
 
 ## The lab network
 |Item|Value|
@@ -60,6 +64,8 @@ On each ISO, the build files are in the `OZO AD Lab` folder. Windows Setup copie
 |Hyper-V switch|`OZO Lab NAT` (or `OZO AD Lab NAT` on a host prepared for a 1.x lab)|
 |Host address (the lab's gateway)|`172.16.1.1/24`|
 |Domain controller|`dc.contoso.com`, `172.16.1.2`, static|
+|Linux lab's AlmaLinux VM|`ozo-lab-alma10`, `172.16.1.3`, static|
+|Linux lab's Debian VM|`ozo-lab-debian13`, `172.16.1.4`, static|
 |DHCP pool, served by the domain controller|`172.16.1.101` to `172.16.1.254`; `.1` to `.100` are left for static addresses|
 |Domain|`contoso.com` (NetBIOS name `CONTOSO`)|
 |Time zone, language and keyboard|UTC, English (United States), US keyboard|
@@ -117,6 +123,14 @@ The client sets three policies for every account that signs in later, so a new l
 - no first sign-in animation;
 - no Microsoft Edge first-run pages.
 
+## The Linux installer files
+`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. They're meant to be built into custom Linux ISOs. No OZO Lab tool builds those ISOs yet, so the files aren't ready to use.
+
+Each VM gets a static address, so it doesn't need the domain controller. It also gets automatic updates that never restart it, and test tools that include MariaDB (listening on the VM itself only) and OpenZFS. The header of each file lists what it installs, the VM it expects, and known pitfalls.
+
+- **Disks:** each file erases `/dev/sda`. It stops before writing anything if that disk is missing or too small (under 70 GiB for AlmaLinux, or 36 GiB for Debian), and leaves the VM's other disks alone.
+- **First login:** root has the published password `password`, which the install expires. SSH accepts root by key only, and refuses even a key until the password is changed. So log in first at the Hyper-V console, change the password, and then add your public key to `/root/.ssh/authorized_keys`.
+
 ## Installing the VMs
 ### Start order
 Start the domain controller first, or start both VMs together. The client waits up to 45 minutes for the domain controller to answer, so it doesn't matter which one finishes installing first.
@@ -171,7 +185,10 @@ Version 2.0.0 changes so much that a lab built from a 1.x release may need to st
 - Both custom ISOs must be rebuilt from this release to get its fixes. VMs built from 1.x ISOs don't change; rebuild them to get the new behaviour.
 
 ## Running the tests
-The tests are static: they read the answer files, the build scripts and the configuration file, and check them without running anything. They don't need Hyper-V, a lab VM or a network. They use [Pester](https://pester.dev) 5.5 or later and [PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview). From the repository root, run them in both PowerShell 7 and Windows PowerShell 5.1:
+There are two sets of tests, for the Windows and the Linux build files. Both are static: they check the files without installing anything, and don't need Hyper-V, a lab VM or a network.
+
+### The Windows build files' tests
+These tests read the answer files, the build scripts and the configuration file. They use [Pester](https://pester.dev) 5.5 or later and [PSScriptAnalyzer](https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/overview). From the repository root, run them in both PowerShell 7 and Windows PowerShell 5.1:
 
 ```powershell
 pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1
@@ -180,6 +197,37 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-Tests.ps1
 
 The test script exits with `0` only when the whole run passed. Otherwise it exits with the number of failed tests, test files and setup blocks (at least `1`), so a test file that fails to load also fails the run. It writes a warning for each skipped test, with the reason given to `Set-ItResult -Skipped -Because` when there is one; skipped tests don't change the exit code. Add `-Output Detailed` to list every test. If Pester 5.5 or later or PSScriptAnalyzer isn't installed, the run fails rather than skipping tests. To install them, run `Install-Module -Name Pester -Scope CurrentUser -Force -SkipPublisherCheck` and `Install-Module -Name PSScriptAnalyzer -Scope CurrentUser`; `-Force` installs Pester beside the Pester 3.4.0 that ships with Windows.
 
+### The Linux installer files' tests
+These tests check the kickstart and the preseed, then run a self-test that breaks copies of them and confirms that the checks notice. They run in two Windows Subsystem for Linux (WSL) distributions, `AlmaLinux-10` and `Debian`. Install each with `wsl --install <name>`, and then, as root, the packages its tests need.
+
+In `AlmaLinux-10`:
+
+```sh
+dnf install python3 pykickstart epel-release
+dnf install ShellCheck
+```
+
+In `Debian`:
+
+```sh
+apt install shellcheck python3
+```
+
+Then, from the repository root, run:
+
+```powershell
+pwsh -NoProfile -File .\Tests\Invoke-LinuxTests.ps1
+```
+
+In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. The script exits with one of these codes:
+
+|Exit code|Meaning|
+|---------|-------|
+|0|Every suite passed.|
+|1|A suite failed.|
+|2|A suite couldn't run, for example because WSL, a distribution or a package it needs is missing.|
+
+### What the tests can't show
 The tests can't show how the builds behave in a real VM; only building the lab does that.
 
 ## Changelog
@@ -196,6 +244,8 @@ The answer files accept Microsoft's licence terms during Windows Setup (`AcceptE
 
 The custom ISOs contain Microsoft's evaluation software, so the same terms apply to them. Hand them only to people building the lab for the same organisation as you; anyone else should download the evaluation ISOs and build their own. Don't publish them, and see the [ozo-ad-lab-customize-isos README](https://github.com/onezeroone-dev/OZO-AD-Lab-Customize-ISOs#hand-over-the-custom-isos) before you hand them to anyone.
 
+The Linux VMs install OpenZFS, which is licensed under the Common Development and Distribution License (CDDL), and the Linux kernel, which is licensed under the GNU General Public License, version 2. The two licences are generally considered incompatible within one binary, so the installed VM builds or installs the ZFS module separately. Before you share a disk image or export of an installed VM, check what these licences require.
+
 ## Trademarks
 Active Directory, Hyper-V, Microsoft Edge, PowerShell, Windows and Windows Server are trademarks of the Microsoft group of companies. GitHub is a trademark of GitHub, Inc. Claude and Claude Code are trademarks of Anthropic. This project isn't affiliated with, sponsored by or endorsed by any of these organisations; their names are used only to identify the software that the lab works with or was built with.
 
@@ -204,4 +254,4 @@ Contoso is a fictitious company that Microsoft uses in its documentation. The la
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.
 
-This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, and the static tests), PaulBlart (security review), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
+This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, the static tests, and the Linux installer files and their tests), PaulBlart (security review), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.

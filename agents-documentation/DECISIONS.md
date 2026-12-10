@@ -101,3 +101,9 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives:** RunOnce (needs a logon, and runs as the logged-on user); a longer single delay (doesn't give a second boot for computer policy).
 - **Revisit if:** the human wants the extra restart on the not-joined path too.
 - **Note (2026-12-08):** the restart message first said "once more two minutes after that startup"; the human changed it to "about three minutes", because the 2-minute task delay plus the 60-second `shutdown` countdown puts the restart about 3 minutes after startup.
+
+## D16: The Linux lab's kickstart and preseed live here (2026-12-09)
+
+- **Decision (the human):** `Builds/AlmaLinux` and `Builds/Debian` hold the lab kickstart and preseed, moved from ozo-kickstart-library and ozo-preseed-library with their tests (`Tests/Linux/`). OZO-Lab-Customize-ISOs will bake them into ISOs. Everything in the lab may be public **except the agents' public SSH key**. Debian's swap is 4 GB (`guided_size string 36 GB`); its security updates stay on Debian's default (HTTP).
+- **Why:** one repo for everything the lab installs from; the web server has no part in the lab any more.
+- **Detail:** OZO Lab's OVERVIEW.md, "Linux installers move into the lab".
