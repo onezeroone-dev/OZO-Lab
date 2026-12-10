@@ -26,7 +26,11 @@
 #   n01-n16   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g13   the lab VM's disk guard
+#   g01-g33   the lab VM's guard: the disk (g01-g13), Hyper-V virtual machines
+#             only (g14-g20), the message and the wait when it refuses an
+#             install (g21-g25), and the ISO's SSH public key (g26-g31),
+#             and 'or try again' for a wrong disk only (g32-g33)
+#   key01-key10  the %post section that adds the ISO's SSH public key for root
 #   s01-s14   the lab VM's SSH drop-in, and keys only in any other file
 #   a01-a20   automatic updates (a14 is a guest; the rest are the lab VM)
 #   l01-l35   the lab VM's tooling: the clock in UTC, MariaDB on localhost
@@ -353,7 +357,7 @@ new_case p01-lab-set-e-then-command "$LAB"
 sub "chage -d 0 root\n" "chage -d 0 root\nsystemctl daemon-reload\n"
 expect 0 "SUMMARY: all checks passed for 1 kickstart(s)."
 new_case p05-lab-no-set-e-then-command "$LAB"
-sub "set -euo pipefail\n" ""
+sub "sees it\nset -euo pipefail\n" "sees it\n"
 sub "chage -d 0 root\n" "chage -d 0 root\nsystemctl daemon-reload\n"
 expect 1 "policy: 'chage -d 0 root' isn't the last command and 'set -e' isn't in effect before it"
 
@@ -541,7 +545,7 @@ new_case t34-command-set-plus-e "$LAB"
 sub "chage -d 0 root\n" "command set +e\nchage -d 0 root\ntrue\n"
 expect 1 "$UNSET_ROOT"
 new_case t35-set-dashdash-e "$LAB"
-sub "set -euo pipefail" "set -- -e"
+sub "sees it\nset -euo pipefail" "sees it\nset -- -e"
 sub "chage -d 0 root\n" "chage -d 0 root\nsystemctl daemon-reload\n"
 expect 1 "$UNSET_ROOT"
 
@@ -667,6 +671,104 @@ expect 1 "lab: the header's OS disk is /dev/sdb, expected /dev/sda"
 new_case g13-lab-header-os-disk-missing "$LAB"
 sub "# OS disk     : /dev/sda, at least 70 GiB" "# OS disk     : /dev/sda"
 expect 1 "lab: the header's OS disk is '/dev/sda"
+# Lab VM guard: Hyper-V virtual machines only, with no override; what a refused install shows; and the ISO's SSH public key
+# The $ and quotes in these cases are kickstart text
+# shellcheck disable=SC2016
+{
+VM_TEST='if test "$vendor" = "Microsoft Corporation" && test "$product" = "Virtual Machine"; then'
+new_case g14-lab-guard-any-computer "$LAB"
+sub "$VM_TEST" "if true; then"
+expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)" "doesn't stop for a computer with no SMBIOS strings (exit 0)"
+new_case g15-lab-guard-result-ignored "$LAB"
+sub "# Determine if a check failed" "reason="
+expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)" "doesn't stop for a missing sda (exit 0)"
+new_case g16-lab-guard-vendor-only "$LAB"
+sub ' && test "$product" = "Virtual Machine"; then' "; then"
+expect 1 "lab: the disk guard doesn't stop for a Microsoft computer that isn't a virtual machine (exit 0)"
+new_case g17-lab-guard-product-only "$LAB"
+sub 'if test "$vendor" = "Microsoft Corporation" && test' "if test"
+expect 1 "lab: the disk guard doesn't stop for another vendor's 'Virtual Machine' (exit 0)"
+new_case g18-lab-guard-vendor-or-product "$LAB"
+sub '"Microsoft Corporation" && test' '"Microsoft Corporation" || test'
+expect 1 "doesn't stop for a Microsoft computer that isn't a virtual machine (exit 0)" "doesn't stop for another vendor's 'Virtual Machine' (exit 0)"
+new_case g19-lab-guard-override "$LAB"
+sub "$VM_TEST" "if grep -qw 'ozo.guard=any-vm' /proc/cmdline || { ${VM_TEST#if }"
+sub '"Virtual Machine"; then' '"Virtual Machine"; }; then'
+expect 1 "lab: the disk guard doesn't stop for a QEMU computer with ozo.guard=any-vm on the boot line (exit 0)"
+new_case g20-lab-guard-product-prefix "$LAB"
+sub 'test "$product" = "Virtual Machine"; then' 'echo "$product" | grep -q "^Virtual Machine"; then'
+expect 1 "lab: the disk guard doesn't stop for a product name that only starts with 'Virtual Machine' (exit 0)"
+new_case g21-lab-guard-no-message "$LAB"
+sub '        echo "  Nothing was written to any disk."\n' ""
+expect 1 "lab: the disk guard doesn't show 'Nothing was written' on console 9 for a missing sda"
+new_case g22-lab-guard-hidden-message "$LAB"
+sub "        awk 'BEGIN" "        : 'BEGIN"
+expect 1 "lab: the disk guard doesn't show '\\x1b[12;9]' on console 9 for a QEMU computer"
+new_case g23-lab-guard-message-on-stderr "$LAB"
+sub "    } > /dev/tty9" "    } >&2"
+expect 1 "lab: the disk guard doesn't show 'Turn this computer off' on console 9 for a missing sda"
+new_case g24-lab-guard-no-wait "$LAB"
+sub "    while sleep 3600; do :; done\n" ""
+expect 1 "lab: the disk guard stops for a missing sda but doesn't wait"
+new_case g25-lab-guard-carries-on "$LAB"
+sub "    exit 1\nfi\n%end" "    exit 0\nfi\n%end"
+expect 1 "lab: the disk guard doesn't stop for a QEMU computer (exit 0)"
+new_case g26-lab-guard-key-not-required "$LAB"
+sub "'ozo.rootkey=1' /proc/cmdline" "'ozo.rootkey=2' /proc/cmdline"
+expect 1 "lab: the disk guard doesn't stop for ozo.rootkey=1 and no key file (exit 0)" "doesn't stop for ozo.rootkey=1 and an empty key file (exit 0)"
+new_case g27-lab-guard-damaged-key-passes "$LAB"
+sub 'elif test -s "$keys" &&' 'elif false &&'
+expect 1 "lab: the disk guard doesn't stop for ozo.rootkey=1 and a damaged key (exit 0)" "doesn't stop for a damaged key without ozo.rootkey=1 (exit 0)"
+new_case g28-lab-guard-one-good-key-enough "$LAB"
+sub '! test "$(ssh-keygen -lf "$keys" 2>/dev/null | wc -l)" -eq "$(wc -l < "$keys")"; then' '! ssh-keygen -lf "$keys" >/dev/null 2>&1; then'
+expect 1 "lab: the disk guard doesn't stop for ozo.rootkey=1, a good key and a damaged one (exit 0)"
+new_case g29-lab-guard-refuses-good-keys "$LAB"
+sub ' | wc -l)" -eq "$(wc' ' | wc -l)" -gt "$(wc'
+expect 1 "lab: the disk guard stops for ozo.rootkey=1 and two good keys (exit 1)"
+new_case g30-lab-guard-flag-prefix "$LAB"
+sub "grep -qwF 'ozo.rootkey=1'" "grep -qF 'ozo.rootkey=1'"
+expect 1 "lab: the disk guard stops for ozo.rootkey=10 and no key file (exit 1)"
+new_case g31-lab-guard-always-talks "$LAB"
+sub "# Determine if a check failed" "echo hello > /dev/tty9"
+expect 1 "lab: the disk guard shows a message for a 70 GiB sda, which it lets through"
+new_case g32-lab-guard-disk-no-try-again "$LAB"
+sub "off, or try again." "off."
+expect 1 "lab: the disk guard must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing sda"
+new_case g33-lab-guard-hyper-v-try-again "$LAB"
+sub 'action="Turn this computer off."' 'action="Turn this computer off, or try again."'
+expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
+# The %post section that adds the ISO's SSH public key for root
+new_case key01-lab-no-key-section "$LAB"
+sub "keys=/ozo-root-keys.cfg\n# Determine if the ISO holds a key\n" "keys=/ozo-other.cfg\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: key: 0 %post sections read /ozo-root-keys.cfg, expected 1"
+new_case key02-lab-key-in-chroot "$LAB"
+sub "%post --nochroot --interp" "%post --interp"
+expect 1 "must have --nochroot, --erroronfail and --interpreter=/usr/bin/bash"
+new_case key03-lab-key-no-erroronfail "$LAB"
+sub "bash --erroronfail --log=/mnt" "bash --log=/mnt"
+expect 1 "must have --nochroot, --erroronfail and --interpreter=/usr/bin/bash"
+new_case key04-lab-key-overwrites "$LAB"
+sub 'cat "$keys" >> ' 'cat "$keys" > '
+expect 1 "key: with a key, and one already there, root's authorized_keys is"
+new_case key05-lab-key-file-mode "$LAB"
+sub "chmod 0600 /mnt/sysroot" "chmod 0644 /mnt/sysroot"
+expect 1 "key: with two keys, authorized_keys is 644 and its folder 700, expected 600 and 700"
+new_case key06-lab-key-folder-mode "$LAB"
+sub "    chmod 0700 /mnt/sysroot/root/.ssh\n" ""
+expect 1 "and its folder 755, expected 600 and 700"
+new_case key07-lab-key-errors-ignored "$LAB"
+sub "set -euo pipefail\nkeys=" "keys="
+expect 1 "key: with a damaged key, %post (line"
+new_case key08-lab-key-only-first "$LAB"
+sub 'cat "$keys" >> ' 'head -n 1 "$keys" >> '
+expect 1 "key: with two keys, root's authorized_keys is"
+new_case key09-lab-key-required "$LAB"
+sub "    echo \"ozo-root-key: none" "    false; echo \"ozo-root-key: none"
+expect 1 "key: with no key, %post (line"
+new_case key10-lab-key-in-the-file "$LAB"
+sub "# System timezone" "# ssh-ed25519 AAAA\n# System timezone"
+expect 1 "key: the file holds an SSH public key"
+}
 new_case p18-lab-guard-sandboxed "$LAB"
 # The guard lets a missing disk through if it can write /etc (it runs as root) or find python3 (its PATH isn't minimal)
 sub "$GUARD" "if test -w /etc || command -v python3 >/dev/null; then exit 0; fi

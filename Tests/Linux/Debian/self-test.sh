@@ -25,9 +25,13 @@
 #              (r01-r05), renamed copies of the lab file (r06-r08) and the
 #              host name (r09-r13)
 #   w01-w43    the password expiry and other ways to set a password
-#   d01-d25    the target disk and the disk guard (d20-d21: a guard that
-#              also checks a second disk; d22-d25: ways to reach the real
-#              /sys, refused)
+#   d01-d41    the target disk and the guard (d20-d21: a guard that also
+#              checks a second disk; d22-d25: ways to reach the real /sys,
+#              refused; d26-d32: Hyper-V virtual machines only; d33-d35: the
+#              message when it refuses an install; d36-d39: a missing SSH
+#              public key, and a guard that stops or talks when it
+#              shouldn't; d40-d41: 'or try again' for a wrong disk only)
+#   key01-key11  the late_command block that adds the ISO's SSH public key
 #   l01-l07    a guided_size smaller than the logical volumes, one the checks
 #              can't read, or one that fills the volume group, so the last
 #              volume outgrows its maximum
@@ -274,7 +278,7 @@ expect 1 "FAIL: shellcheck -s sh preseed-late_command.sh"
 new_case k02-shellcheck-guard "$LAB"
 # The $ is preseed text, not a shell expansion
 # shellcheck disable=SC2016
-sub 'if ! test "$size"' 'if ! test $size'
+sub 'if test "$size"' 'if test $size'
 expect 1 "FAIL: shellcheck -s sh partman-early_command.sh"
 
 # The human's requirements: a change made consistently everywhere still fails
@@ -362,7 +366,7 @@ new_case s08-space-after-backslash "$LAB"
 sub "    set -e; \\" "    set -e; \\ "
 expect 1 "has spaces after its final backslash"
 new_case s09-backslash-at-eof "$LAB"
-sub "in-target chage -d 0 root" "in-target chage -d 0 root; \\"
+sub "ozo-root-key.log; \\\n    fi" "ozo-root-key.log; \\\n    fi; \\"
 expect 1 "ends with a backslash at the end of the file"
 
 # Policy: the password expiry
@@ -617,9 +621,101 @@ expect 1 "disk: the guard in partman/early_command doesn't stop for a 36 GiB /de
 new_case d21-guard-stops-small-second-disk "$LAB"
 sub "    fi\n\n### Packages" "    fi; \\\n    twin=\$(cat /sys/block/sdb/size 2>/dev/null) || twin=0; \\\n    if test \"\$twin\" -ge 1 2>/dev/null; then \\\n        while sleep 3600; do :; done; \\\n        exit 1; \\\n    fi\n\n### Packages"
 expect 1 "disk: the guard in partman/early_command stops for a 36 GiB /dev/sda and a 10 GiB /dev/sdb"
-new_case p14-guard-checks-second-disk "$LAB"
+# Not a lab file, whose guard must also show a message for the second disk
+new_case p14-guard-checks-second-disk "$LAB" other.cfg
+sub "# Preseed for the OZO Linux Lab Debian VM" "# Preseed for a Debian VM"
 sub "    fi\n\n### Packages" "    fi; \\\n    twin=\$(cat /sys/block/sdb/size 2>/dev/null) || twin=0; \\\n    if test \"\$twin\" -ge 75497472 2>/dev/null; then \\\n        while sleep 3600; do :; done; \\\n        exit 1; \\\n    fi\n\n### Packages"
 expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
+# Hyper-V virtual machines only, with no override; what a refused install shows; and the ISO's SSH public key
+# The $ and quotes in these cases are preseed text
+# shellcheck disable=SC2016
+{
+VM_TEST='if test "$vendor" = "Microsoft Corporation" && test "$product" = "Virtual Machine"; then'
+new_case d26-guard-any-computer "$LAB"
+sub "$VM_TEST" "if true; then"
+expect 1 "disk: the guard in partman/early_command doesn't stop for a QEMU computer (exit 0" "doesn't stop for a computer with no SMBIOS strings (exit 0"
+new_case d27-guard-result-ignored "$LAB"
+sub '    if test -n "$reason"; then' '    reason=; if test -n "$reason"; then'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a QEMU computer (exit 0"
+new_case d28-guard-vendor-only "$LAB"
+sub ' && test "$product" = "Virtual Machine"; then' "; then"
+expect 1 "disk: the guard in partman/early_command doesn't stop for a Microsoft computer that isn't a virtual machine (exit 0"
+new_case d29-guard-product-only "$LAB"
+sub 'if test "$vendor" = "Microsoft Corporation" && test' "if test"
+expect 1 "disk: the guard in partman/early_command doesn't stop for another vendor's 'Virtual Machine' (exit 0"
+new_case d30-guard-vendor-or-product "$LAB"
+sub '"Microsoft Corporation" && test' '"Microsoft Corporation" || test'
+expect 1 "doesn't stop for a Microsoft computer that isn't a virtual machine (exit 0" "doesn't stop for another vendor's 'Virtual Machine' (exit 0"
+new_case d31-guard-override "$LAB"
+sub "$VM_TEST" "if grep -qw 'ozo.guard=any-vm' /proc/cmdline || { ${VM_TEST#if }"
+sub '"Virtual Machine"; then' '"Virtual Machine"; }; then'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a QEMU computer with ozo.guard=any-vm on the boot line (exit 0"
+new_case d32-guard-product-prefix "$LAB"
+sub 'test "$product" = "Virtual Machine"; then' 'echo "$product" | grep -q "^Virtual Machine"; then'
+expect 1 "disk: the guard in partman/early_command doesn't stop for a product name that only starts with 'Virtual Machine' (exit 0"
+new_case d33-guard-no-message "$LAB"
+sub '            echo "  Nothing was written to any disk."; \\n' ""
+expect 1 "disk: the guard in partman/early_command doesn't show 'Nothing was written' on console 9 for a missing /dev/sda"
+new_case d34-guard-hidden-message "$LAB"
+sub "            awk 'BEGIN" "            : 'BEGIN"
+expect 1 "disk: the guard in partman/early_command doesn't show '\\x1b[12;9]' on console 9 for a QEMU computer"
+new_case d35-guard-message-on-stderr "$LAB"
+sub "        } > /dev/tty9" "        } >&2"
+expect 1 "disk: the guard in partman/early_command doesn't show 'Turn this computer off' on console 9 for a missing /dev/sda"
+new_case d36-guard-key-not-required "$LAB"
+sub "'ozo.rootkey=1' /proc/cmdline" "'ozo.rootkey=2' /proc/cmdline"
+expect 1 "disk: the guard in partman/early_command doesn't stop for ozo.rootkey=1 and no key file (exit 0" "doesn't stop for ozo.rootkey=1 and an empty key file (exit 0"
+new_case d37-guard-refuses-good-key "$LAB"
+sub "! test -s /ozo-root-keys.cfg" "test -s /ozo-root-keys.cfg"
+expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=1 and a key (exit 1"
+new_case d38-guard-flag-prefix "$LAB"
+sub "grep -qwF 'ozo.rootkey=1'" "grep -qF 'ozo.rootkey=1'"
+expect 1 "disk: the guard in partman/early_command stops for ozo.rootkey=10 and no key file (exit 1"
+new_case d39-guard-always-talks "$LAB"
+sub '    if test -n "$reason"; then' '    echo hello > /dev/tty9; if test -n "$reason"; then'
+expect 1 "disk: the guard in partman/early_command shows a message for a 36 GiB /dev/sda, which it lets through"
+new_case d40-guard-disk-no-try-again "$LAB"
+sub "off, or try again." "off."
+expect 1 "disk: the guard in partman/early_command must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing /dev/sda"
+new_case d41-guard-hyper-v-try-again "$LAB"
+sub 'action="Turn this computer off.";' 'action="Turn this computer off, or try again.";'
+expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
+# The late_command block that adds the ISO's SSH public key for root
+new_case key01-no-key-block "$LAB"
+sub "    if test -s /ozo-root-keys.cfg; then" "    if test -s /ozo-other.cfg; then"
+expect 1 "key: preseed/late_command has no 'if test -s /ozo-root-keys.cfg; then ...; fi'"
+new_case key02-key-errors-ignored "$LAB"
+sub "    if test -s /ozo-root-keys.cfg; then" "    set +e; \\\n    if test -s /ozo-root-keys.cfg; then"
+expect 1 "key: the key block in preseed/late_command must be a top-level command after 'set -e'"
+new_case key03-key-hidden-failure "$LAB"
+sub "ozo-root-key.log; \\\n    fi" "ozo-root-key.log; \\\n    fi || true"
+expect 1 "key: preseed/late_command has no 'if test -s /ozo-root-keys.cfg; then ...; fi'"
+new_case key04-key-overwrites "$LAB"
+sub "cat /ozo-root-keys.cfg >> " "cat /ozo-root-keys.cfg > "
+expect 1 "key: with a key, and one already there, root's authorized_keys is"
+new_case key05-key-file-mode "$LAB"
+sub "chmod 0600 /target/root" "chmod 0644 /target/root"
+expect 1 "key: with two keys, authorized_keys is 644 and its folder 700, expected 600 and 700"
+new_case key06-key-folder-mode "$LAB"
+sub "        chmod 0700 /target/root/.ssh; \\\n" ""
+expect 1 "and its folder 755, expected 600 and 700"
+new_case key07-damaged-key-added "$LAB"
+sub "        chroot /target ssh-keygen -lf - < /ozo-root-keys.cfg > /target/root/ozo-root-key.log; \\\n" "        cat /ozo-root-keys.cfg > /target/root/ozo-root-key.log; \\\n"
+expect 1 "key: with a damaged key, the key block in preseed/late_command exits 0"
+new_case key08-one-good-key-enough "$LAB"
+sub '        test "$(wc -l < /target/root/ozo-root-key.log)" -eq "$(wc -l < /ozo-root-keys.cfg)"; \\n' ""
+expect 1 "key: with a good key and a damaged one, the key block in preseed/late_command exits 0"
+new_case key09-key-required "$LAB"
+sub "        echo 'ozo-root-key: none;" "        false; echo 'ozo-root-key: none;"
+expect 1 "key: with no key, the key block in preseed/late_command exits 1"
+new_case key10-key-in-the-file "$LAB"
+sub "### Packages" "# ssh-ed25519 AAAA\n### Packages"
+expect 1 "key: the file holds an SSH public key"
+new_case key11-key-before-expiry "$LAB"
+sub "    in-target chage -d 0 root; \\\n" ""
+sub "ozo-root-key.log; \\\n    fi" "ozo-root-key.log; \\\n    fi; \\\n    in-target chage -d 0 root"
+expect 1 "key: the key block in preseed/late_command must come after 'in-target chage -d 0 root'"
+}
 # guided_size: a number must be at least the logical volumes' total, and readable
 new_case l01-guided-size-too-small "$LAB"
 sub "guided_size string 36 GB" "guided_size string 30 GB"
@@ -812,8 +908,12 @@ sub "d-i partman/early_command string \\" "d-i preseed/early_command string fire
 expect 1 "firewall: 'firewall-cmd' in preseed/early_command"
 
 # Copies that must still pass
-new_case p01-chage-last-no-set-e "$LAB"
+# Not a lab file, whose key block needs the set -e
+new_case p01-chage-last-no-set-e "$LAB" other.cfg
+sub "# Preseed for the OZO Linux Lab Debian VM" "# Preseed for a Debian VM"
 sub "    set -e; \\\n" ""
+sub "    in-target chage -d 0 root; \\\n" ""
+sub "ozo-root-key.log; \\\n    fi" "ozo-root-key.log; \\\n    fi; \\\n    in-target chage -d 0 root"
 expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
 new_case p02-set-e-then-command "$LAB"
 sub "in-target chage -d 0 root" "in-target chage -d 0 root; in-target true"

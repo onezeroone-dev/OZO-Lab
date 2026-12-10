@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-09 (Linux guards and the ISO's SSH key)
+
+- Agents: Linny.
+- D18 and D19 built in both installer files, with tests (236 + 247, exit 0) and nested-guest installs and refusals; static suite 154/154 on 7.
+- The customizer's side (menus, boot lines, archive) is in OZO-Lab-Customize-ISOs' linux-isos plan, step 3.
+
 ## 2026-12-09 (Windows build folders renamed)
 
 - Agents: the consultant.

@@ -111,3 +111,17 @@ supersedes the old one, and note that in the old entry.
 ## D17: Windows build folders renamed (2026-12-09)
 
 - **Decision (the human):** `Builds/Windows Client` and `Builds/Windows Server` replace `Builds/Client` and `Builds/Server`, to sit clearly beside `AlmaLinux` and `Debian`. Older entries use the old names.
+
+## D18: The Linux installers refuse anything but a Hyper-V VM (2026-12-09)
+
+- **Decision:** before anything is written, the kickstart's `%pre` and the preseed's `partman/early_command` require the SMBIOS strings `Microsoft Corporation` and `Virtual Machine`, exactly, beside the size check on `sda` they already had. There's **no override**: nested test guests get Hyper-V's strings from QEMU. A refused install shows a plain message on console 9, brings that console to the front, and waits for good. For a wrong disk, the message adds "or try again" (the human), because disks may be detected in another order.
+- **Not built, by the human's decision:** checking the VM's whole set of disks. So a guard can't tell one Hyper-V VM from another; started from the wrong ISO and left for 60 seconds, a VM is erased. Accepted.
+- **Why:** PaulBlart's P1: the size check alone passes on an ordinary PC, and the ISOs will start by themselves after 60 seconds. The message has its own console because Anaconda shows a failed `%pre` as a traceback and Debian's installer shows nothing; waiting, not exiting, keeps both from restarting or carrying on.
+- **Revisit if:** a lab VM moves to another hypervisor, or Hyper-V's SMBIOS strings change.
+
+## D19: The ISO may carry an SSH public key for root (2026-12-09)
+
+- **Decision:** if the installer's RAM disk holds `/ozo-root-keys.cfg`, both installers append it to root's `authorized_keys` and log its fingerprints to `/root/ozo-root-key.log`. With `ozo.rootkey=1` on the boot line and no such file, or an empty one, they refuse before anything is written. A damaged key stops the install: AlmaLinux checks in `%pre`, Debian in `late_command` (its installer has no `ssh-keygen` before that). Root's password still expires; with a key, it's changed with `ssh -t`. On Debian it's expired before the key is added, so a damaged key can't leave the published password in use (the human, 2026-12-09).
+- **Not shown or asked, by the human's decision:** the key isn't shown on the boot menu or login screen, and nobody is asked to compare a fingerprint on the console.
+- **Why:** the plan `ozo-lab-customize-isos-linux-isos-plan-1.md` (OZO-Lab-Customize-ISOs), step 3a. No key is in this repository, and the suites fail if one is put in either file. The flag is there because AlmaLinux copies the file out of its initrd with a stock hook that a later release could drop, and the install would then silently have no key.
+- **Revisit if:** an AlmaLinux release drops that hook (`pre-pivot/50-anaconda-copy-ks.sh`).

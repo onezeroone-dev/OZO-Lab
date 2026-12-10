@@ -1,9 +1,14 @@
 # Status: resume here
 
-Last handoff: 2026-12-09
+Last handoff: 2026-12-10
 
 **New 2026-12-09:** the Windows build folders are `Builds/Windows Client` and
 `Builds/Windows Server` (the human; 154/154 on 7 and 5.1).
+
+**New 2026-12-09 (D18, D19; Linny):** the Linux installer
+files refuse anything but a Hyper-V VM, with a plain message, and add the ISO's
+SSH public key for root. Tests: 236 + 247, exit 0; tried in nested guests.
+**Not audited by Contesta; not tried on Hyper-V.**
 
 **New 2026-12-09 (D16):** the Linux lab's kickstart and preseed are in
 `Builds/AlmaLinux` and `Builds/Debian`, not usable until
@@ -79,10 +84,13 @@ None.
 7. **Linux suites, follow-ups (2026-12-09, Contesta):** copy the library's
    errexit rule to `Tests/Linux/AlmaLinux/kscheck.py` (Linny); give
    `Invoke-LinuxTests.ps1` tests, and require the suite's `SUMMARY: all checks
-   passed` line (Pshelly); confirm the preseed needs nothing on the boot line
-   (Linny, with the ISO builder); the library follow-ups PS-1 and PS-2 apply
+   passed` line (Pshelly); the library follow-ups PS-1 and PS-2 apply
    to the Debian lab file too.
-8. **Lawra, before release:** the README's CDDL sentence, and Linux names
+8. **Contesta: audit D18 and D19's test cases** (`g14`-`g33`, `d26`-`d41`,
+   `key01`-`key11`). **PaulBlart: review both blocks** (he wrote P1).
+   **Commela: README, "The Linux installer files"** ("Disks" and "First login"
+   predate D18 and D19), and both installer files' comments.
+9. **Lawra, before release:** the README's CDDL sentence, and Linux names
    missing from its Trademarks list.
 
 ## Done but unverified

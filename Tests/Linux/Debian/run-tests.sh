@@ -56,7 +56,11 @@
 #        under the header's minimum, and lets a disk of that minimum
 #        through, with no command the shell reports as not found (a guard
 #        that also reads another disk's size must stop when that disk is
-#        as big as the minimum, and not for a 10 GiB one); a numeric
+#        as big as the minimum, and not for a 10 GiB one); for lab files
+#        only, that guard must also stop on any computer whose SMBIOS
+#        vendor and product name aren't a Hyper-V virtual machine's, and
+#        for ozo.rootkey=1 on the boot line with no SSH public key on the
+#        ISO, and show a message on console 9 whenever it stops; a numeric
 #        partman-auto-lvm/guided_size is at least the total of the
 #        recipe's logical volumes, and one that fills the volume group
 #        ("max", 100% or none) fails when the last volume has a maximum,
@@ -67,6 +71,9 @@
 #        the checks read, "mkdir -p" of sshd_config.d and a chmod (not
 #        group- or world-writable) of a file those writes made; nothing
 #        writes /etc/apt/apt.conf; paths are normalised (// and /./) first;
+#      - for lab files only, a late_command block that adds the ISO's SSH
+#        public key, if it has one, to root's authorized_keys, once
+#        root's password is expired, and fails for a damaged one; and no public key in the file itself;
 #      - SSH: openssh-server preseeded to keys-only, and a late_command
 #        drop-in with PermitRootLogin prohibit-password (its old name
 #        without-password, or no),

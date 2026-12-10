@@ -28,10 +28,39 @@ Labels: **Verified** (observed or tested, with evidence), **Inferred**
 - **Boot:** the network and the preseed URL must be on the GRUB line, because d-i configures the network before it fetches the file. The options go before `---`; anything after it is copied into the installed system's kernel command line. The full line is in the file header and the README. **Verified** against the 13.8.0 netinst GRUB entries (`linux /install.amd/vmlinuz vga=788 --- quiet`).
 - **The netinst initrd** has GNU wget with HTTPS and CA certificates, plus `hv_vmbus` and `hv_storvsc`; `hv_netvsc` comes from the nic-modules udeb. **Verified** from `debian-13.8.0-amd64-netinst.iso` 2026-12-05.
 - **Disk layout:** `/dev/sda` only, GPT and LVM (VG `debian`), ext4. ESP 600 MB and `/boot` 1024 MB sit outside LVM. LVs are `/` 10 GB, `/var` 10 GB, `/var/log` 2 GB, `/var/tmp` 2 GB, `/tmp` 2 GB (on disk, to save RAM for ZFS's ARC), `/home` 4 GB, `/srv` 1 GB and swap 4 GB. The total is 36,624 MB (partman MB are 10^6 bytes). The guard minimum is 36 GiB (75497472 sectors).
-- **Disk guard** (`partman/early_command`): it waits forever instead of exiting, because d-i only shows a "Failed to run preseeded command" dialog on a non-zero exit, and Continue would then partition anyway. The reason is logged with `logger -s -t ozo-disk-guard` (Alt+F4 console). **Verified** from the d-i source. ozo-kickstart-library's guard exits instead, because Anaconda's `%pre --erroronfail` aborts.
+- **Disk guard** (`partman/early_command`): it waits forever instead of exiting, because d-i only shows a "Failed to run preseeded command" dialog on a non-zero exit, and Continue would then partition anyway. The reason is logged with `logger -s -t ozo-guard` (Alt+F4 console) and, since D18, shown on a console of its own. **Verified** from the d-i source, and in nested guests on 2026-12-09. The kickstart's guard has waited too since D18.
 - **SSH keys-only, three layers:** the openssh-server debconf answers; the drop-in `/etc/ssh/sshd_config.d/10-ozo-linux-lab.conf`; and the main `sshd_config` reading `Include` at line 12, so the drop-in wins (first value wins in sshd). **Verified** in the trixie package.
 - **Automatic updates:** `/etc/apt/apt.conf.d/52ozo-linux-lab-unattended-upgrades` sorts after the package's 20auto-upgrades and 50unattended-upgrades. It adds trixie-updates (the package default covers only the release and security) and sets `Automatic-Reboot "false"`. APT's `apt-daily-upgrade.timer` runs unattended-upgrade. **Verified** against unattended-upgrades 2.12.
 - **APT keeps the previous kernel:** the kernel auto-removal keeps the running, the newest and the next-newest kernel, so after a bad kernel update the old one can be chosen in GRUB's Advanced options. **Inferred** (APT's standard apt-auto-removal behaviour, not checked on this VM).
+
+## The guard and the ISO's SSH key (D18, D19; Linny, 2026-12-09)
+
+Nested UEFI guests on `ozo-lab-alma10`, as in KNOWLEDGE-ALMALINUX.md's section
+of the same name, which has the QEMU option and how the message works. Only the
+preseed's addresses were changed.
+
+- **The preseed needs nothing on the boot line** but `priority=critical` (its
+  own ISO's initrd holds it). **Verified**: full installs.
+- **Passes** with Hyper-V's SMBIOS strings and a 40 GiB `sda`. **Verified**.
+- **Refuses, with its message on the screen and the disk image untouched:** QEMU's
+  strings; a 10 GiB disk as `sda`; `ozo.rootkey=1` with
+  no key file. **Verified**. It comes two or three minutes into the
+  install, after the network and mirror steps, because `partman/early_command`
+  runs then.
+- **One of those wasn't staged:** with a 40 GiB disk and two 10 GiB ones, the
+  installer once named a 10 GiB one `sda`, and the guard stopped it. In another
+  run of the same guest, `sda` was the 40 GiB one. If it happens on Hyper-V,
+  turning the VM off and on may be all it takes (**Inferred**).
+- **With a key:** `/root/.ssh` 0700, `authorized_keys` 0600, one fingerprint in
+  `/root/ozo-root-key.log`, `ssh -t` behaves as on AlmaLinux, and
+  `ozo.rootkey=1` isn't on the installed system's boot line. **Verified**.
+- **A good key and a damaged one:** stops at "Failed to run preseeded command",
+  which shows the whole `late_command` and doesn't name the key. Pressing
+  Continue would finish the install with no key (**Inferred**); the message
+  is **Verified**. Root's password is expired by then, since the human had it
+  moved ahead of the key block (2026-12-09; tested, not reinstalled).
+- **With no key:** SSH refuses root (`publickey` only); the console login asks
+  for the old password once more, then a new one. **Verified**.
 
 ## Pitfalls and fixes
 

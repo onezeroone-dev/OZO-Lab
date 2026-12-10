@@ -137,8 +137,32 @@ APT_KEYS = {key.lower(): key for key in (
 )}
 
 # Tools the disk guard may use besides sleep, logger and the shell's built-ins
-GUARD_TOOLS = ("cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
+GUARD_TOOLS = ("awk", "cat", "cut", "expr", "grep", "head", "sed", "tail", "tr", "wc")
 GUARD_TIMEOUT = 10
+
+# The SMBIOS strings (system vendor and product name) of a Hyper-V virtual machine
+HYPERV = ("Microsoft Corporation", "Virtual Machine")
+
+# The file in the installer that holds the ISO's optional SSH public keys; and, for the tests, keys
+# that the ssh-keygen stub takes for good ones and for a damaged one (none is a real key)
+KEY_FILE = "/ozo-root-keys.cfg"
+GOOD_KEY = "ssh-ed25519 GOODKEY1 ozo-lab-operator\n"
+OTHER_KEY = "ssh-ed25519 GOODKEY2 ozo-lab-operator\n"
+BAD_KEY = "ssh-ed25519 DAMAGED ozo-lab-operator\n"
+
+# The stub: like ssh-keygen -lf -, it prints a line for each good key, skips the bad ones, and fails only if none is good
+KEYGEN_STUB = """#!/bin/sh
+found=0
+while read -r _type key _comment; do
+    case $key in
+        GOODKEY*) echo "256 SHA256:$key"; found=1;;
+    esac
+done
+test "$found" -eq 1 || exit 255
+"""
+
+# A real SSH public key, as text
+PUBLIC_KEY = re.compile(r"(ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9-]+|sk-[a-z0-9@.-]+)\s+AAAA")
 
 # Shell operators, longest first, and the ones that separate commands or redirect
 OPERATORS = ("<<-", "&&", "||", ";;", "<<", ">>", "<&", ">&", "<>", ">|",
@@ -1133,7 +1157,7 @@ def check_disk(preseed, failures):
         for problem in problems:
             failures.append(f"disk: the guard in partman/early_command {problem}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}, by name")
         return
-    check_guard(guard, name, int(match.group(2)), failures)
+    check_guard(guard, name, int(match.group(2)), is_lab(preseed), failures)
 
 
 def guard_command_problems(guard):
@@ -1233,18 +1257,82 @@ def sandbox_prefix():
     return prefix if works else []
 
 
-def run_guard(guard, name, sectors, others=None):
-    """Run the guard against a fake /sys; return (exit code, or None if it timed out; whether it stopped; commands not found).
+def sandboxed(text, work, environment, errors):
+    """Run a script's text under /bin/sh in the sandbox (see run_guard); return its exit code, or None if it timed out.
 
-    others, if given, maps more disk names to their sizes in sectors, for a
-    guard that also reads other disks. Literal absolute /sys/ paths are
-    rewritten into the fake tree; guard_command_problems refuses any other
-    way of reaching /sys (cd, a bare "/sys", a relative "sys/") before the
-    guard runs, so the result doesn't depend on the test machine. Limit:
-    only plain forms are recognised; a path built with quotes (/s'y's/), a
-    backslash, glob characters (/s?s/, /*/block) or a command such as tr
-    isn't, so such a guard could still read the real /sys. Low risk, because
-    the guards are our own; review guards for such forms.
+    work is a temporary folder the caller has filled; its "state" folder is
+    given to the user nobody when the checks run as root. The script's
+    output is thrown away, and its errors go to the file errors.
+    """
+    state = os.path.join(work, "state")
+    options = {}
+    prefix = sandbox_prefix()
+    # Determine if the checks run as root; drop to nobody (setpriv does it when the prefix is used)
+    if os.geteuid() == 0:
+        import pwd  # pylint: disable=import-outside-toplevel
+        nobody = pwd.getpwnam("nobody")
+        os.chmod(work, 0o755)
+        # Iterate over the state folder and everything in it; give each to nobody
+        for folder, _folders, files in os.walk(state):
+            # Iterate over the folder and its files
+            for path in [folder] + [os.path.join(folder, file) for file in files]:
+                os.chown(path, nobody.pw_uid, nobody.pw_gid)
+        # Determine if there's no prefix to drop privileges
+        if not prefix:
+            options = {"user": nobody.pw_uid, "group": nobody.pw_gid, "extra_groups": []}
+    with open(errors, "w", encoding="utf-8") as handle:
+        process = subprocess.Popen(prefix + ["/bin/sh", "-c", text], env=environment, cwd=state,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=handle,
+                                   start_new_session=True, **options)
+    # Try to wait for the script
+    try:
+        code = process.wait(timeout=GUARD_TIMEOUT)
+        # Success
+    except subprocess.TimeoutExpired:
+        # Failure; the script is still running
+        code = None
+    # Try to kill anything the script left running in its session
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+        # Success
+    except (ProcessLookupError, PermissionError):
+        # Failure; nothing was left
+        pass
+    process.wait()
+    return code
+
+
+def write_stub(path, text):
+    """Write an executable script."""
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write(text)
+    os.chmod(path, 0o755)
+
+
+def link_tools(tools, bin_dir):
+    """Link each tool this machine has into the sandbox's only PATH folder."""
+    # Iterate over the tools; link each one that exists
+    for tool in tools:
+        path = shutil.which(tool, path="/usr/bin:/bin")
+        # Determine if the tool exists on this machine
+        if path:
+            os.symlink(path, os.path.join(bin_dir, tool))
+
+
+def run_guard(guard, machine):
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited; what it showed on console 9; commands not found).
+
+    machine is a dictionary: disks (each disk's size in sectors, or None for
+    a missing one), vendor and product (the SMBIOS strings; None for none),
+    cmdline (the boot line) and keys (the ISO's key file; None for none).
+    Literal absolute /sys/ paths, /proc/cmdline, /dev/tty9 and KEY_FILE are
+    rewritten to fakes in a temporary folder; guard_command_problems refuses
+    any other way of reaching /sys (cd, a bare "/sys", a relative "sys/")
+    before the guard runs, so the result doesn't depend on the test machine.
+    Limit: only plain forms are recognised; a path built with quotes
+    (/s'y's/), a backslash, glob characters (/s?s/, /*/block) or a command
+    such as tr isn't, so such a guard could still read the real /sys. Low
+    risk, because the guards are our own; review guards for such forms.
 
     The guard runs under /bin/sh with an empty environment except a PATH of
     stubs (sleep, logger) and links to GUARD_TOOLS, in a new session that is
@@ -1255,95 +1343,95 @@ def run_guard(guard, name, sectors, others=None):
     127 (for example with "|| true").
     """
     with tempfile.TemporaryDirectory() as work:
-        os.makedirs(os.path.join(work, "sys", "block"))
-        # Iterate over the disks; write each one's size
-        for disk, size in [(name, sectors)] + sorted((others or {}).items()):
-            # Determine if the disk should exist
-            if size is not None:
-                # Disk exists; write its size
-                block = os.path.join(work, "sys", "block", disk)
-                os.makedirs(block)
-                with open(os.path.join(block, "size"), "w", encoding="ascii") as handle:
-                    handle.write(f"{size}\n")
+        fakes = {f"sys/block/{disk}/size": size for disk, size in machine["disks"].items()}
+        fakes["sys/class/dmi/id/sys_vendor"] = machine["vendor"]
+        fakes["sys/class/dmi/id/product_name"] = machine["product"]
+        fakes["cmdline"] = machine["cmdline"]
+        # Iterate over the fake files; write each one that should exist
+        for path, value in fakes.items():
+            # Determine if the file should exist
+            if value is not None:
+                path = os.path.join(work, path)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="ascii") as handle:
+                    handle.write(f"{value}\n")
+        keys = os.path.join(work, "keys")
+        # Determine if the ISO holds a key file
+        if machine["keys"] is not None:
+            with open(keys, "w", encoding="ascii") as handle:
+                handle.write(machine["keys"])
         bin_dir = os.path.join(work, "bin")
         state = os.path.join(work, "state")
         os.makedirs(bin_dir)
         os.makedirs(state)
-        marker = os.path.join(state, "stopped")
-        # Stub sleep: record that the guard stopped, and fail so its wait loop ends
-        with open(os.path.join(bin_dir, "sleep"), "w", encoding="ascii") as handle:
-            handle.write(f"#!/bin/sh\n: > '{marker}'\nexit 1\n")
+        marker = os.path.join(state, "waited")
+        console = os.path.join(state, "tty9")
+        # Stub sleep: record that the guard waited, and fail so its wait loop ends
+        write_stub(os.path.join(bin_dir, "sleep"), f"#!/bin/sh\n: > '{marker}'\nexit 1\n")
         # Stub logger: the installer's logger isn't needed here
-        with open(os.path.join(bin_dir, "logger"), "w", encoding="ascii") as handle:
-            handle.write("#!/bin/sh\nexit 0\n")
-        os.chmod(os.path.join(bin_dir, "sleep"), 0o755)
-        os.chmod(os.path.join(bin_dir, "logger"), 0o755)
-        # Iterate over the allowed tools; link each into the stub folder
-        for tool in GUARD_TOOLS:
-            path = shutil.which(tool, path="/usr/bin:/bin")
-            # Determine if the tool exists on this machine
-            if path:
-                os.symlink(path, os.path.join(bin_dir, tool))
-        options = {}
-        prefix = sandbox_prefix()
-        # Determine if the checks run as root; drop to nobody for the guard (setpriv does it when the prefix is used)
-        if os.geteuid() == 0:
-            import pwd  # pylint: disable=import-outside-toplevel
-            nobody = pwd.getpwnam("nobody")
-            os.chmod(work, 0o755)
-            os.chown(state, nobody.pw_uid, nobody.pw_gid)
-            # Determine if there's no prefix to drop privileges
-            if not prefix:
-                options = {"user": nobody.pw_uid, "group": nobody.pw_gid, "extra_groups": []}
-        command = re.sub(r"(?<![\w./-])/sys(?=/)", lambda _match: os.path.join(work, "sys"), guard)
+        write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
+        link_tools(GUARD_TOOLS, bin_dir)
+        command = guard
+        # Iterate over the paths the guard uses; point each at its fake
+        for path, fake in ((r"/sys(?=/)", os.path.join(work, "sys")), (r"/proc/cmdline\b", os.path.join(work, "cmdline")),
+                           (r"/dev/tty9\b", console), (re.escape(KEY_FILE) + r"\b", keys)):
+            command = re.sub(r"(?<![\w./-])" + path, lambda _match, fake=fake: fake, command)
         environment = {"PATH": bin_dir, "HOME": state, "LC_ALL": "C"}
         errors = os.path.join(work, "stderr")
-        with open(errors, "w", encoding="utf-8") as handle:
-            process = subprocess.Popen(prefix + ["/bin/sh", "-c", command], env=environment, cwd=state,
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=handle,
-                                       start_new_session=True, **options)
-        # Try to wait for the guard
-        try:
-            code = process.wait(timeout=GUARD_TIMEOUT)
-            # Success
-        except subprocess.TimeoutExpired:
-            # Failure; the guard is still running
-            code = None
-        # Try to kill anything the guard left running in its session
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-            # Success
-        except (ProcessLookupError, PermissionError):
-            # Failure; nothing was left
-            pass
-        process.wait()
+        code = sandboxed(command, work, environment, errors)
         with open(errors, encoding="utf-8", errors="replace") as handle:
             # The shell (dash) reports "/bin/sh: 1: <name>: not found"
             missing = sorted(set(re.findall(r"^\S*sh: (?:\d+: )?(.+?): not found$", handle.read(), re.MULTILINE)))
-        return code, os.path.exists(marker), missing
+        shown = ""
+        # Determine if the guard wrote to console 9
+        if os.path.exists(console):
+            with open(console, encoding="utf-8", errors="replace") as handle:
+                shown = handle.read()
+        return code, os.path.exists(marker), shown, missing
 
 
-def check_guard(guard, name, gib, failures):
+def check_guard(guard, name, gib, lab, failures):
     """The guard stops for a missing or too-small disk and lets a big enough one through.
 
     A guard that also reads another disk's size (for example to check that
     two RAID-1 drives aren't visible on their own) must also stop
     when that disk is as big as the minimum, and let a 10 GiB one through.
+    A lab file's guard must also stop on a computer that isn't a Hyper-V VM
+    and for a missing SSH public key, and show a plain message when it stops.
     """
     minimum = gib * 1024 * 1024 * 2
-    # Build the cases: (description, sectors, other disks, should stop)
+    small = 10 * 1024 * 1024 * 2
+    good = {"disks": {name: minimum}, "vendor": HYPERV[0], "product": HYPERV[1],
+            "cmdline": "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 --- quiet", "keys": None}
+    keyed = "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 ozo.rootkey=1 --- quiet"
+    # Build the cases: (description, what differs from a good machine, should stop)
     cases = [
-        (f"a missing /dev/{name}", None, None, True),
-        (f"a 10 GiB /dev/{name}", 10 * 1024 * 1024 * 2, None, True),
-        (f"a /dev/{name} one sector under {gib} GiB", minimum - 1, None, True),
-        (f"a {gib} GiB /dev/{name}", minimum, None, False)]
+        (f"a missing /dev/{name}", {"disks": {name: None}}, True),
+        (f"a 10 GiB /dev/{name}", {"disks": {name: small}}, True),
+        (f"a /dev/{name} one sector under {gib} GiB", {"disks": {name: minimum - 1}}, True),
+        (f"a {gib} GiB /dev/{name}", {}, False)]
     # Iterate over the other disks whose size the guard reads
     for other in sorted(set(re.findall(r"/sys/block/([a-z]+)/size", guard)) - {name}):
-        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", minimum, {other: minimum}, True))
-        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", minimum, {other: 10 * 1024 * 1024 * 2}, False))
+        cases.append((f"a {gib} GiB /dev/{name} and a {gib} GiB /dev/{other}", {"disks": {name: minimum, other: minimum}}, True))
+        cases.append((f"a {gib} GiB /dev/{name} and a 10 GiB /dev/{other}", {"disks": {name: minimum, other: small}}, False))
+    # Determine if the file is a lab file
+    if lab:
+        qemu = {"vendor": "QEMU", "product": "Standard PC (Q35 + ICH9, 2009)"}
+        cases += [
+            ("a QEMU computer", qemu, True),
+            ("a QEMU computer with ozo.guard=any-vm on the boot line", {**qemu, "cmdline": "ozo.guard=any-vm"}, True),
+            ("a Microsoft computer that isn't a virtual machine", {"product": "Surface Pro 9"}, True),
+            ("a product name that only starts with 'Virtual Machine'", {"product": "Virtual Machine 2"}, True),
+            ("another vendor's 'Virtual Machine'", {"vendor": "Example Corporation"}, True),
+            ("a computer with no SMBIOS strings", {"vendor": None, "product": None}, True),
+            ("ozo.rootkey=1 and no key file", {"cmdline": keyed}, True),
+            ("ozo.rootkey=1 and an empty key file", {"cmdline": keyed, "keys": ""}, True),
+            ("ozo.rootkey=1 and a key", {"cmdline": keyed, "keys": GOOD_KEY}, False),
+            ("a key without ozo.rootkey=1", {"keys": GOOD_KEY}, False),
+            ("ozo.rootkey=10 and no key file", {"cmdline": "ozo.rootkey=10"}, False)]
     # Iterate over the cases
-    for description, sectors, others, should_stop in cases:
-        code, stopped, missing = run_guard(guard, name, sectors, others)
+    for description, changes, should_stop in cases:
+        code, waited, shown, missing = run_guard(guard, {**good, **changes})
         # Determine if the shell reported a command it couldn't find, whatever the exit code
         if missing and code != 127:
             failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide ('{', '.join(missing)}') for {description}, and hides its exit 127; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
@@ -1354,11 +1442,121 @@ def check_guard(guard, name, gib, failures):
         elif code == 127:
             failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide (exit 127) for {description}; it may use only sleep, logger, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
         # ElseIf determine if the guard should have stopped but didn't
-        elif should_stop and (code == 0 or not stopped):
-            failures.append(f"disk: the guard in partman/early_command doesn't stop for {description} (exit {code}, waited: {stopped})")
-        # ElseIf determine if the guard stopped a good disk
-        elif not should_stop and (code != 0 or stopped):
-            failures.append(f"disk: the guard in partman/early_command stops for {description} (exit {code}, waited: {stopped})")
+        elif should_stop and (code == 0 or not waited):
+            failures.append(f"disk: the guard in partman/early_command doesn't stop for {description} (exit {code}, waited: {waited})")
+        # ElseIf determine if the guard stopped a good machine
+        elif not should_stop and (code != 0 or waited):
+            failures.append(f"disk: the guard in partman/early_command stops for {description} (exit {code}, waited: {waited})")
+        # Determine if a lab file's guard stopped
+        if lab and should_stop and code:
+            # Iterate over what it must show: what to do, and the escape sequence that brings console 9 to the front
+            for text in ("Nothing was written", "Turn this computer off", "\x1b[12;9]"):
+                # Determine if it didn't show it
+                if text not in shown:
+                    failures.append(f"disk: the guard in partman/early_command doesn't show {text!r} on console 9 for {description}")
+            # Determine if it offers to try again for anything but the disk, or not for the disk
+            if ("or try again" in shown) != ("disks" in changes):
+                failures.append(f"disk: the guard in partman/early_command must say 'or try again' for a wrong disk and nothing else, but gets it wrong for {description}")
+        # Determine if the guard showed something without stopping
+        if not should_stop and shown:
+            failures.append(f"disk: the guard in partman/early_command shows a message for {description}, which it lets through")
+
+
+def run_key_block(block, keys, existing):
+    """Run late_command's key block on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode).
+
+    keys is the ISO's key file and existing is root's authorized_keys
+    before the block runs; None for none. Sandboxed as in run_guard, with a
+    chroot stub that just runs the command after the folder.
+    """
+    with tempfile.TemporaryDirectory() as work:
+        bin_dir = os.path.join(work, "bin")
+        root = os.path.join(work, "state", "target", "root")
+        folder = os.path.join(root, ".ssh")
+        path = os.path.join(folder, "authorized_keys")
+        os.makedirs(bin_dir)
+        os.makedirs(root)
+        # Determine if root already has an authorized_keys
+        if existing is not None:
+            os.makedirs(folder, 0o755)
+            with open(path, "w", encoding="ascii") as handle:
+                handle.write(existing)
+        key_file = os.path.join(work, "keys")
+        # Determine if the ISO holds a key file
+        if keys is not None:
+            with open(key_file, "w", encoding="ascii") as handle:
+                handle.write(keys)
+        write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
+        write_stub(os.path.join(bin_dir, "chroot"), '#!/bin/sh\nshift\nexec "$@"\n')
+        link_tools(GUARD_TOOLS + ("chmod", "mkdir"), bin_dir)
+        command = block.replace("/target", os.path.join(work, "state", "target")).replace(KEY_FILE, key_file)
+        code = sandboxed("set -e; " + command, work, {"PATH": bin_dir, "LC_ALL": "C"}, os.path.join(work, "stderr"))
+        # Determine if there's no authorized_keys
+        if not os.path.exists(path):
+            return code, None, None, None
+        with open(path, encoding="ascii", errors="replace") as handle:
+            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777
+
+
+def check_lab_key(preseed, failures):
+    """late_command, under a top-level "set -e" and once root's password is expired, adds the ISO's SSH public keys, if any, to root's authorized_keys (lab VM)."""
+    # Determine if the file is something else
+    if not is_lab(preseed):
+        return
+    # Determine if the file itself holds a public key; the repository is public
+    if PUBLIC_KEY.search("\n".join(preseed.raw)):
+        failures.append("key: the file holds an SSH public key; keys belong on the ISO, never in this public repository")
+    commands = preseed.commands("preseed/late_command")
+    # Determine if late_command can't be read; check_shell reports it
+    if commands is None:
+        return
+    match = re.search(r"(?<=; )if test -s " + re.escape(KEY_FILE) + r"; then .*?; fi(?=;|$)", preseed.get("preseed/late_command", ""))
+    # Determine if there's no key block
+    if not match:
+        failures.append(f"key: preseed/late_command has no 'if test -s {KEY_FILE}; then ...; fi'")
+        return
+    errexit = False
+    expired = False
+    # Iterate over the commands, up to the key block; find out if "set -e" is in effect and root's password expired there
+    for command in commands:
+        # Determine if the command is the key block
+        if command.kind == "if" and command.children and command.children[0].words == ["test", "-s", KEY_FILE]:
+            # Determine if a failure in it could go unnoticed
+            if command.depth or command.before not in ("start", ";") or command.after not in (";", "end") or not errexit:
+                failures.append("key: the key block in preseed/late_command must be a top-level command after 'set -e', or a damaged key wouldn't stop the install")
+            # Determine if a failure in it could leave the published password in use
+            if not expired:
+                failures.append("key: the key block in preseed/late_command must come after 'in-target chage -d 0 root', or a damaged key would leave root's published password unexpired")
+            break
+        # Determine if the command expires root's password
+        if command.kind == "simple" and command.depth == 0 and chage_target(command.words) == "root":
+            expired = True
+        change = errexit_change(command.words) if command.kind == "simple" else None
+        # Determine if the command turns errexit off (at any depth) or on (at the top level)
+        if change is False or (change and command.depth == 0):
+            errexit = change
+    problems = guard_command_problems(match.group(0))
+    # Determine if the block runs commands by path, or ones worked out at run time
+    if problems:
+        failures.extend(f"key: the key block in preseed/late_command {problem}" for problem in problems)
+        return
+    # Iterate over the cases: (description, the ISO's key file, authorized_keys before and after, should fail)
+    for description, keys, before, after, should_fail in (
+            ("no key", None, None, None, False),
+            ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False),
+            ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False),
+            ("a damaged key", BAD_KEY, None, None, True),
+            ("a good key and a damaged one", GOOD_KEY + BAD_KEY, None, None, True)):
+        code, found, mode, folder_mode = run_key_block(match.group(0), keys, before)
+        # Determine if the block failed or passed wrongly
+        if (code != 0) != should_fail:
+            failures.append(f"key: with {description}, the key block in preseed/late_command exits {code}")
+        # ElseIf determine if authorized_keys is wrong
+        elif found != after:
+            failures.append(f"key: with {description}, root's authorized_keys is {found!r}, expected {after!r}")
+        # ElseIf determine if its permissions, or a new folder's, are wrong
+        elif found is not None and (mode != 0o600 or (before is None and folder_mode != 0o700)):
+            failures.append(f"key: with {description}, authorized_keys is {mode:o} and its folder {folder_mode:o}, expected 600 and 700")
 
 
 def echo_writes(commands):
@@ -1767,6 +1965,7 @@ def lint(preseed):
     check_lvm_size(preseed, failures)
     check_config_writes(preseed, failures)
     check_ssh(preseed, failures)
+    check_lab_key(preseed, failures)
     check_updates(preseed, failures)
     check_firewall(preseed, failures)
     check_zfs(preseed, failures)

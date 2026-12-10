@@ -58,6 +58,36 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 - An expired password also blocks SSH key logins (PAM forces the change), so the lab VM's first root login must be at the console. **Inferred** (Linny).
 - `ozo-virt-install` passes `inst.ks=<URL>` and the network via `ip=`; these kickstarts use DHCP or their own static `network` lines. **Verified**: both repos.
 
+## The guard and the ISO's SSH key (D18, D19; Linny, 2026-12-09)
+
+Nested UEFI guests on `ozo-lab-alma10`, with ISOs patched as the customizer
+will (plan step 3 in OZO-Lab-Customize-ISOs) and the kickstart unchanged, except
+for its addresses in the full installs. Not Hyper-V; Secure Boot off.
+
+- **Passes** with Hyper-V's SMBIOS strings and an 80 GiB `sda`, with and without
+  a key. **Verified** (two full installs; one from the 60-second countdown, untouched).
+- **Refuses, with its message on the screen and the disk image untouched:** QEMU's
+  own strings; a Microsoft vendor with another product; a 10 GiB `sda`;
+  `ozo.rootkey=1` with no key file; a damaged key; a good key and a damaged
+  one. Stays on that screen. **Verified**.
+- **With a key:** `/root/.ssh` 0700 and `authorized_keys` 0600, both
+  `ssh_home_t`, SELinux enforcing. A key login without a terminal is refused;
+  `ssh -t` asks for a new password twice, never the old one, and
+  disconnects; the next login works. `ozo.rootkey=1` isn't on the installed
+  system's boot line. **Verified**.
+- **How to fake Hyper-V in QEMU:** `-smbios 'type=1,manufacturer=Microsoft
+  Corporation,product=Virtual Machine'` (libvirt: `--sysinfo
+  system.manufacturer=...,system.product=...`, **Inferred**).
+- **How the message works:** the guard writes to `/dev/tty9`, then sends the
+  Linux console's `ESC [ 12 ; 9 ]`, which brings console 9 to the front
+  (`console_codes(4)`). It needs no `chvt`, which Debian's installer lacks; `awk`
+  prints it because a preseed may hold neither a backslash nor `[`.
+- **`ssh-keygen -lf` exits 0 if any line is good,** and skips the bad ones, so
+  the guard compares its output's line count with the file's. A key whose
+  bytes were changed but still parses passes. **Verified**.
+- The self-test's `sub` replaces the first match only: a new section before the
+  main `%post` broke two cases that looked for `set -euo pipefail`.
+
 ## Pitfalls and fixes
 
 - **Dictionary passwords are intentional** (D2), and each one is expired with `chage -d 0` in `%post` (D3). Put `chage` where its failure is noticed: in a `%post` without `set -e`, only the last command's exit status reaches `--erroronfail`. **Verified**: file text.
@@ -83,7 +113,7 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 ## Hypotheses to test
 
 - The lab VM's OS disk (LUN 0) is always `sda` in the installer, and `reboot --eject` ejects the Hyper-V ISO. **Hypothesis**: check at the first install.
-- Anaconda's error dialog for a failed `%pre --erroronfail` shows the guard's `ozo-disk-guard:` message. **Hypothesis** (the header comments state it as fact; soften them if the install shows otherwise).
+- ~~Anaconda's error dialog for a failed `%pre --erroronfail` shows the guard's message.~~ It shows only a traceback ending in `ScriptError` (2026-12-09), so the guard shows its own message: see "The guard and the ISO's SSH key".
 
 ## Contesta's mutants (2026-12-08; harness in the scratchpad, not kept)
 

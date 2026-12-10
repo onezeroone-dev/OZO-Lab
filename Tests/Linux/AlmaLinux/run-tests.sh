@@ -42,11 +42,17 @@
 #        header, the network line and any GRUB line in the header; the host name
 #        ozo-lab-alma10 in the header and the network line; the OS on sda
 #        only; a header "OS disk : /dev/sda, at least N GiB" no smaller than
-#        the partition layout, and a %pre --erroronfail disk guard that, run
-#        under sh against a fake /sys (as nobody, with a minimal PATH, no
-#        network where unshare works, and a time limit), exits non-zero for
-#        a missing sda, a 10 GiB sda and one a sector under N GiB, and 0 for
-#        N GiB, running no command by path and hiding no "not found"; every
+#        the partition layout, and a %pre --erroronfail guard that, run
+#        under sh on a fake machine (as nobody, with a minimal PATH, no
+#        network where unshare works, and a time limit), exits 0 for a
+#        Hyper-V virtual machine with an sda of N GiB, and otherwise (a
+#        missing sda, a 10 GiB one or one a sector under N GiB; any other
+#        SMBIOS vendor or product name; ozo.rootkey=1 on the boot line with
+#        no SSH public key on the ISO, or a damaged key) shows a message on
+#        console 9, waits and exits non-zero, running no command by path and
+#        hiding no "not found"; a %post --nochroot section that adds the
+#        ISO's SSH public key, if it has one, to root's authorized_keys, and
+#        fails for a damaged one; no public key in the file itself; every
 #        script section bash or sh, so the SSH and update checks can read
 #        it; an sshd drop-in, read before 50-redhat.conf, with
 #        PermitRootLogin prohibit-password, PasswordAuthentication no and
