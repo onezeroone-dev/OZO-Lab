@@ -28,6 +28,7 @@
 |2026-Dec-10|2.0.0|Changed: the pinned versions are raised to OZO 1.9.1 and OZOLogger 1.2.1 on both machines, and to OZOAD 1.1.1, OZOFiles 1.2.0, `ozo-ad-manage-delegations` 1.0.0 and `ozo-ad-manage-directory-objects` 1.0.0 on the domain controller. Both scripts run only in Windows PowerShell 5.1, and exit with code `1` if anything fails.|
 |2026-Dec-10|2.0.0|Changed: the lab users' titles, divisions and employee IDs in the configuration, which were ignored, are now written to Active Directory.|
 |2026-Dec-12|2.0.0|Changed: when the Linux lab's ISO holds an SSH public key and the install adds it, root's password is locked and no longer expires, so `ssh root@<address>` works at once and the console refuses every password until `passwd` is run over SSH. Without a key, root's password still expires, as before.|
+|2026-Dec-12|2.0.0|Added: the Linux lab's installer files log the name of the disk they chose to install on (`ozo-guard: The OS disk is /dev/...`), so each install's logs record it.|
 |2026-Sep-21|1.0.0|Initial release.|
 |2025-May-11|0.0.5|Updated dnf-automatic configuration to automagically install updates.|
 |2025-Mar-02|0.0.4|Bug fixes.|

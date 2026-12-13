@@ -2,6 +2,36 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (consultant: session summary and handoff)
+
+- Agents: the consultant, Linny (three copies), Commela, Contesta.
+- The human accepted PaulBlart's D24 L2 with a README warning (DECISIONS D24). Linny closed Contesta's Low gaps and added the disk log line; Commela's pass; Contesta's third audit green with gaps (entry below).
+- The human rebuilt both Linux ISOs from the final files and reinstalled both lab VMs from them: every check passed (global FIRST-INSTALL.md round 4), the log line landed where KNOWLEDGE predicted; checkpoints deleted and disabled on the human's decision.
+- M3 closed without a test: no agent gets build-host access.
+
+## 2026-12-12 (Contesta: third audit, after STATUS steps 1 and 2)
+
+- Static `Invoke-Tests.ps1` 220/220 on 7.6.11 and 5.1.26100 (Pester 6.2.0), exit 0. Linux `Invoke-LinuxTests.ps1` (pwsh 7, WSL AlmaLinux-10 and Debian): self-tests 316/316 and 321/321, both files pass, exit 0. **Green with gaps; no defect in either `.cfg`.** Both disk-log lines can't stop an install: AlmaLinux's is after the `cat ... || exit 1` and is %pre's last command, so `|| :` keeps the exit 0 (probe: `echo x >&2` to a full or closed stderr exits 1 without it, 0 with it); Debian's runs only with an empty `$reason` after both `debconf-set` calls and isn't the command's last.
+- Earlier gaps closed: A60-A62, A64, D60-D62 now killed, plus new A65 (`-E/dev/sda` joined), A66 (`{ }`), D64 (`while false`), D66 (subshell). Checker mutants K1-A (`path == branch` dropped) and K1b-A (`path[:1] == branch`) killed by `key32`/`key33`; K6-A not rerun (its definition wasn't kept). A lock in `if true` fails the real checker.
+- Log-line mutants. Killed: LA4 (to stdout), LA5 (`; false`), LA6 (in the refusal), LA7 (before the refusal `if`), LD3 (no `test -n "$reason" ||`). Survived: LA1/LD1 (`|| :` dropped), LA2/LD2 (`|| exit 1`): no case runs the guard with a failing stderr (AlmaLinux) or `logger` (Debian), so "never stops an install" is untested; LD1 is equivalent (not the last command). LA3 (logged before the `cat`): no case where writing `/tmp/ozo-disk.cfg` fails. LD4 (logged inside the `debconf-set` loop): no once-only check and no case where only the second `debconf-set` fails. LD5 (tag `other`): pscheck doesn't check the `ozo-guard` tag. LD6 equivalent. All Low, Linny's.
+- Commela's substitution note: a `sub` that lands on a comment makes an expect-1 case fail loudly, never pass; only the 19 + 20 expect-0 cases could pass vacuously. Note, not a gap; optional hardening: `sub` refuses an `<old>` found more than once.
+- Driver and logs: `%TEMP%\contesta-ozolab3`. Repo files not changed but this entry and STATUS's test line; no VM touched.
+
+## 2026-12-12 (Commela: STATUS step 2, D24 L2 warning, repo renames)
+
+- Comments, help and docs only. Both `.cfg` key sections and guard headers reworded and rewrapped; AlmaLinux's Usage paragraph now says the ISO's boot menu (`ip=`) gives the installer its address and the `network` line the installed system's. Checkers: `is_settle`, `ends_settle_early` and `CHOSEN_LOG` text, and the settle message's tail (its prefix, which the cases match, unchanged). Both `run-tests.sh` and self-test headers list the new checks and are rewrapped.
+- D24's accepted-risk sizes were swapped (now 70 GiB AlmaLinux, 36 GiB Debian, from the guards' 146800640 and 75497472 sectors); the README and both headers warn against a data disk at LUN 0. D25 says `usermod -U` exits 0 without unlocking; KNOWLEDGE-ALMALINUX no longer says `usermod -L`. README: test time about 27 minutes; the Linux files are no longer "not yet installed on Hyper-V".
+- Renames: OZO-Kickstart-Library, OZO-Preseed-Library (here and in two Customize-ISOs docs, where the archived OZO-AD-Lab-Install-VMs is now noted as archived).
+- Lesson: the AlmaLinux self-test's substitutions match some comment lines and adjacent code lines (`key18`, `key25` broke on the first run), so a comment can't go between `usermod` and `chage` or inside the newline `if`.
+- Static 220/220 on 7 and 5.1, exit 0. Linux: Debian 321/321 with the final file; AlmaLinux 316/316 on the rerun with the final file; both exit 0. Not audited by Contesta.
+
+## 2026-12-12 (Linny: Contesta's Low gaps, STATUS step 1)
+
+- `is_settle` (both checkers) now needs depth 0, no trailing `&`, and no `-E`/`--exit-if-exists` (or an abbreviation). Cases AlmaLinux `g69`-`g72`, Debian `d80`-`d83` (in an `if true`, `&`, `-E /dev/sda`, `--exit-if-exists=/dev/sda`): all 8 exit 0 on the old checkers (HEAD), exit 1 with the settle message on the new ones. AlmaLinux `key32` (the single un-expiry inside `if grep -qw ozo.unexpire /proc/cmdline; then ...; fi`) and `key33` (`if true`): both caught today; mutant `key_exempt` with `command.path[:1] == branch` (accepts a nested `if`): `key32` loses the policy message, `key33` exits 0, so both kill it.
+- Optional item done: both guards log `The OS disk is /dev/<name>, at SCSI LUN 0.` once the disk is named (AlmaLinux `echo "ozo-guard: ..." >&2 || :` after `/tmp/ozo-disk.cfg`; Debian `test -n "$reason" || logger -t ozo-guard ... || :` after both `debconf-set` calls). The checkers require it, with the right name, on every case they let through, and never on a refusal or a failed `debconf-set` (`CHOSEN_LOG`). Cases AlmaLinux `g73`-`g75`, Debian `d84`-`d86` (line removed, `/dev/sda` hard-coded, logged before the checks or before `debconf-set`); the old checkers have no such check. `g09` now appends its unknown command after the new last line. Where the line lands on the installed system is a Hypothesis in both KNOWLEDGE files.
+- `KNOWLEDGE-ALMALINUX.md:57` (the `ip=` boot line with the DC off) is now Verified from the 2026-12-12 Hyper-V install.
+- Static 220/220 on 7 and 5.1, exit 0. Linux: first run Debian 321/321, AlmaLinux stopped at `g09` (fixed); rerun 316 + 321, exit 0. Not audited by Contesta.
+
 ## 2026-12-12 (consultant: handoff; D25, D24 review, second Hyper-V install)
 
 - Agents: consultant, Linny (four jobs), PaulBlart (three reviews), Contesta (two audits), Commela.

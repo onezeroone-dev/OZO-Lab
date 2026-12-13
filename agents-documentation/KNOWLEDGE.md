@@ -17,7 +17,7 @@ Never copy a lab password into these files; the source of truth is the write-up'
 - **Linux tests (2026-12-09):** `pwsh -NoProfile -File ./Tests/Invoke-LinuxTests.ps1` (7 or 5.1)
   runs the kickstart and preseed suites in WSL (`AlmaLinux-10`, `Debian`).
   Exit 0 passed, 1 a check failed, 2 couldn't run or ended before its passing
-  `SUMMARY` line. About 30 minutes (27 on 2026-12-12). Since
+  `SUMMARY` line. About 27 minutes (2026-12-12). Since
   D22 (2026-12-10): 269 AlmaLinux cases and 285 Debian, of which Contesta ran
   268 + 284, exit 0 (`g50` and `l17` came after; her audits are in LOG.md). Static: 220 (three came after her run). **Verified**. Since D25 (2026-12-12): 294 + 302, Linny's run, exit 0; not audited yet. After Contesta's D24/D25 gaps were closed (2026-12-12): 307 + 314, Linny's run, exit 0.
   Knowledge: [KNOWLEDGE-ALMALINUX.md](KNOWLEDGE-ALMALINUX.md),

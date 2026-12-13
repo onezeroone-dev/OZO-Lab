@@ -1,6 +1,6 @@
 # Knowledge: the lab's Debian preseed
 
-Copied on 2026-12-09 from ozo-preseed-library, when the lab file and its tests
+Copied on 2026-12-09 from OZO-Preseed-Library, when the lab file and its tests
 moved here (D16). Until then the file lived at that library's root and was
 fetched from the public web server; it's now `Builds/` here, the suite is
 under `Tests/Linux/`, and `pwsh Tests/Invoke-LinuxTests.ps1` runs it. Read
@@ -96,6 +96,7 @@ preseed's addresses were changed.
 - ~~`/dev/sda` is the 40 GiB OS disk at SCSI LUN 0 on the Hyper-V VM.~~ **Disproved** for Hyper-V by the AlmaLinux install, 2026-12-10 (D24).
 - `grub-installer/force-efi-extra-removable` plus the EFI entry boots on Hyper-V Gen 2.
 - The installed NIC is `eth0`.
+- Since 2026-12-12 the guard logs `The OS disk is /dev/<name>, at SCSI LUN 0.` (tag `ozo-guard`, `logger`) once both `debconf-set` calls have worked. The installer's syslog is expected in `/var/log/installer/syslog` on the installed system. **Hypothesis**; at the next install, check with `grep ozo-guard /var/log/installer/syslog`.
 
 ## Contesta's mutants (2026-12-08; harness in the scratchpad, not kept)
 

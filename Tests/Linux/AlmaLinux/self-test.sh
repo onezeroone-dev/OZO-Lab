@@ -4,7 +4,7 @@
 #
 # No broken kickstart is kept in the repo. Instead, each case copies the lab
 # kickstart, or one of the two guests in fixtures/ (copies of
-# ozo-kickstart-library's, which only test the checker), into a temporary
+# OZO-Kickstart-Library's, which only test the checker), into a temporary
 # folder, breaks it with a text substitution, runs run-tests.sh on that folder,
 # and checks both the exit code and the expected FAIL message. A substitution
 # that doesn't apply (for example because the kickstart changed) stops the
@@ -27,23 +27,25 @@
 #   n01-n20   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g68   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V virtual machines
-#             only (g14-g20), the message and the wait when it refuses an
-#             install (g21-g25), the ISO's SSH public key (g26-g31),
-#             'or try again' for a wrong disk only (g32-g33), a wait that never
-#             ends or spins (g34-g36, g38-g40, g50), a key with no newline (g37),
-#             no other script before the disks are partitioned (g41-g42),
-#             the reason shown (g43-g47), and the SMBIOS strings matched
-#             exactly (g48-g49), and udevadm settle before the disks are
-#             listed (g63-g64), as a command with a timeout (g65-g67),
-#             whose failure is ignored (g68)
-#   key01-key31  the %post section that adds the ISO's SSH public key for
+#   g01-g75   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V
+#             virtual machines only (g14-g20), the message and the wait when
+#             it refuses an install (g21-g25), the ISO's SSH public key
+#             (g26-g31), 'or try again' for a wrong disk only (g32-g33), a
+#             wait that never ends or spins (g34-g36, g38-g40, g50), a key
+#             with no newline (g37), no other script before the disks are
+#             partitioned (g41-g42), the reason shown (g43-g47), the SMBIOS
+#             strings matched exactly (g48-g49), udevadm settle before the
+#             disks are listed (g63-g64), as a command with a timeout
+#             (g65-g67) whose failure is ignored (g68), at the top level, in
+#             the foreground and without -E or --exit-if-exists (g69-g72),
+#             and the chosen disk logged by name, only once it is named
+#             (g73-g75)
+#   key01-key33  the %post section that adds the ISO's SSH public key for
 #             root and logs its fingerprint; with it, root's password locked
 #             and not expired (key16-key24), no key joined to a line (key25),
 #             and the check that authorized_keys ends with the keys, with
 #             the lock and un-expiry only after it, once each, unconditional
-#             (key26-key31)
-
+#             (key26-key33)
 #   e01-e06   a %post that stops at the first failed command
 #   s01-s14   the lab VM's SSH drop-in, and keys only in any other file
 #   a01-a20   automatic updates (a14 is a guest; the rest are the lab VM)
@@ -698,7 +700,7 @@ sub "$GUARD" "nosuchcmd || true
 $GUARD"
 expect 1 "lab: the disk guard uses a command the test doesn't provide ('nosuchcmd') for a first disk of the minimum size, and hides its exit 127"
 new_case g09-lab-guard-unknown-command "$LAB"
-sub "EOF\n%end\n\n# System" "EOF\nid -u\n%end\n\n# System"
+sub "at SCSI LUN 0.\" >&2 || :\n%end\n\n# System" "at SCSI LUN 0.\" >&2 || :\nid -u\n%end\n\n# System"
 expect 1 "lab: the disk guard uses a command the test doesn't provide (exit 127) for a first disk of the minimum size"
 new_case g10-lab-guard-waits "$LAB"
 sub "while :; do sleep 3600 || tail -f /dev/null; done" "while :; do :; done"
@@ -890,6 +892,29 @@ expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run '
 new_case g68-lab-guard-settle-failure-stops "$LAB"
 sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=30 2>/dev/null || exit 1\n"
 expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must ignore a udevadm that fails and let a good machine through quietly, but exits 1" "lab: the disk guard must ignore no udevadm and let a good machine through quietly, but exits 1"
+# udevadm settle at the top level, in the foreground, with no option that ends the wait early (Contesta's audit)
+new_case g69-lab-guard-settle-in-if "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "if true; then\n    udevadm settle --timeout=30 2>/dev/null || :\nfi\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g70-lab-guard-settle-in-background "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=30 2>/dev/null &\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g71-lab-guard-settle-exit-if-exists-short "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=30 -E /dev/sda 2>/dev/null || :\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g72-lab-guard-settle-exit-if-exists-long "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=30 --exit-if-exists=/dev/sda 2>/dev/null || :\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+# The guard logs the disk it chose, and only once it has named it
+new_case g73-lab-guard-no-disk-log "$LAB"
+sub "echo \"ozo-guard: The OS disk is /dev/\$disk, at SCSI LUN 0.\" >&2 || :\n" ""
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard doesn't log 'ozo-guard: The OS disk is /dev/sda, ...' on standard error for a first disk of the minimum size"
+new_case g74-lab-guard-disk-log-by-name "$LAB"
+sub "The OS disk is /dev/\$disk," "The OS disk is /dev/sda,"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard doesn't log 'ozo-guard: The OS disk is /dev/sdc, ...' on standard error for data disks before the first disk"
+new_case g75-lab-guard-disk-log-before-checks "$LAB"
+sub "keys=/ozo-root-keys.cfg\n# Refuse" "keys=/ozo-root-keys.cfg\necho \"ozo-guard: The OS disk is /dev/\${1##*/}, at SCSI LUN 0.\" >&2 || :\n# Refuse"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard logs 'ozo-guard: The OS disk is ...' for a missing first disk, which it must refuse"
 # The %post section that adds the ISO's SSH public key for root
 
 new_case key01-lab-no-key-section "$LAB"
@@ -993,6 +1018,13 @@ expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot c
 new_case key31-lab-unexpire-behind-or "$LAB"
 sub "    chroot /mnt/sysroot chage -d -1 root\n" "    grep -qw ozo.unexpire /proc/cmdline || chroot /mnt/sysroot chage -d -1 root\n"
 expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+# The single un-expiry inside an if of its own, in the key branch: still not a plain statement of that branch
+new_case key32-lab-unexpire-in-nested-if "$LAB"
+sub "    chroot /mnt/sysroot chage -d -1 root\n" "    if grep -qw ozo.unexpire /proc/cmdline; then chroot /mnt/sysroot chage -d -1 root; fi\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key33-lab-unexpire-in-if-true "$LAB"
+sub "    chroot /mnt/sysroot chage -d -1 root\n" "    if true; then\n        chroot /mnt/sysroot chage -d -1 root\n    fi\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
 }
 new_case t36-lab-chage-late "$LAB"
 sub "chage -d 0 root\n" ""
@@ -1007,7 +1039,7 @@ expect 1 "policy: 'chage -d 0 root' must come straight after 'set -e' in the fir
 new_case t39-lab-post-before-chage "$LAB"
 sub "%post --interpreter" '%post --erroronfail\nfalse\n%end\n%post --interpreter'
 expect 1 "policy: 'chage -d 0 root' must come straight after 'set -e' in the first %post, before %post (line"
-# A %post that stops at its first failed command (ozo-kickstart-library's cases; e05 is a subshell here)
+# A %post that stops at its first failed command (OZO-Kickstart-Library's cases; e05 is a subshell here)
 ERREXIT="several commands but doesn't keep 'set -e' on from the start"
 new_case e01-no-set-e "$G10"
 sub "set -euo pipefail\n" ""

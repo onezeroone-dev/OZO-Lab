@@ -1,6 +1,6 @@
 # Knowledge: the lab's AlmaLinux kickstart
 
-Copied on 2026-12-09 from ozo-kickstart-library, when the lab file and its tests
+Copied on 2026-12-09 from OZO-Kickstart-Library, when the lab file and its tests
 moved here (D16). Until then the file lived at that library's root and was
 fetched from the public web server; it's now `Builds/` here, the suite is
 under `Tests/Linux/`, and `pwsh Tests/Invoke-LinuxTests.ps1` runs it. Read
@@ -28,7 +28,7 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 
   The nesting and here-document handling in `kscheck.py` is a heuristic, not a shell parser. **Verified** (self-test).
 
-  Since 2026-12-05 (parity with ozo-preseed-library), `kscheck.py` has a tokenizer (`lex`/`split`) that fails closed (`parse: can't follow`). It also has:
+  Since 2026-12-05 (parity with OZO-Preseed-Library), `kscheck.py` has a tokenizer (`lex`/`split`) that fails closed (`parse: can't follow`). It also has:
   - lab pins keyed by file name (`LAB_PINS`; a lab file with no entry fails);
   - SSH drop-in, automatic-update and disk-guard checks for lab files;
   - eval, source, `.`, alias and trap failing anywhere;
@@ -36,7 +36,7 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 
   The full rule list and the known limits are in the root README's "What the tests check". The checks guard against honest mistakes, not hostile input (D15).
 - `.gitattributes` forces LF for `tests/**` and `*.cfg` (the index was already LF). Without it, `autocrlf=true` checks the shell script out with CRLF, which breaks `sh` in WSL. **Verified**.
-- Validation environment: WSL distro `AlmaLinux-10` (10.3) with `pykickstart-3.52.13-1.el10.alma.1`, `epel-release` and `ShellCheck-0.10.0-3.el10_0`. Run as root from Windows with no account: `wsl.exe -d AlmaLinux-10 -u root -- <cmd>`. The repo is at `/mnt/c/Users/aliev/Git/Orchestrator/ozo-kickstart-library`. Run it from PowerShell, because Git Bash mangles `/mnt/...` paths. The distro has no `git`. **Verified** (2026-12-04).
+- Validation environment: WSL distro `AlmaLinux-10` (10.3) with `pykickstart-3.52.13-1.el10.alma.1`, `epel-release` and `ShellCheck-0.10.0-3.el10_0`. Run as root from Windows with no account: `wsl.exe -d AlmaLinux-10 -u root -- <cmd>`. The repo is at `/mnt/c/Users/aliev/Git/Orchestrator/OZO-Kickstart-Library`. Run it from PowerShell, because Git Bash mangles `/mnt/...` paths. The distro has no `git`. **Verified** (2026-12-04).
 - Checks: `ksvalidator -e -v RHEL9 guest.onezeroone.dev-ks.cfg`, and `-v RHEL10` for the other two. `-e` treats deprecations as errors. Then extract each `%post` with pykickstart's parser and run `shellcheck -s bash` on it. All exit 0 as of 2026-12-04. **Verified**.
 - The PyPI pykickstart (3.78) differs from EL's (3.52); use the EL package for real results. **Verified** (versions).
 
@@ -54,9 +54,9 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
     - a `%pre --erroronfail` disk guard that aborts if the disk at SCSI LUN 0 is missing or under 146800640 sectors (70 GiB; the layout needs 71,256 MiB) (D14);
     - dnf-automatic applying all updates daily with `reboot = never` via `dnf-automatic.timer` (D13). The header documents the GRUB line to install it.
 - All use the same LVM layout (separate `/var`, `/var/log`, `/var/log/audit`, `/tmp`, `/var/tmp`, `/home`, `/srv`, 4 GiB swap), SELinux enforcing, firewalld with SSH, chrony, `clearpart --all` and `zerombr`. **Verified**.
-- Installing the lab VM with the DC off: the installer fetches the kickstart before reading its `network` line, so the GRUB line needs `ip=172.16.1.3::172.16.1.1:255.255.255.0:::none nameserver=1.1.1.1` as well as `inst.ks=`. The empty interface field makes NetworkManager's initrd parser build a connection that isn't bound to an interface name. **Inferred** from NetworkManager source (`nmi-cmdline-reader.c`); not run.
+- Installing the lab VM with the DC off: the installer fetches the kickstart before reading its `network` line, so the GRUB line needs `ip=172.16.1.3::172.16.1.1:255.255.255.0:::none nameserver=1.1.1.1` as well as `inst.ks=`. The empty interface field makes NetworkManager's initrd parser build a connection that isn't bound to an interface name. **Verified** 2026-12-12 on Hyper-V with the DC off (the global `FIRST-INSTALL.md`): from the customized ISO (kickstart on the ISO), without `ip=` NetworkManager's DHCP failed and Anaconda couldn't resolve `repo.almalinux.org`, because the kickstart's `network` line is applied only after the sources are set up; with that `ip=` line added at the boot menu it installed with no questions in under 7 minutes, and the installed system's boot line and `/etc/default/grub` have no `ip=`. The interface-name reasoning is still from the source (`nmi-cmdline-reader.c`).
 - An expired password also blocks SSH key logins (PAM forces the change), so the lab VM's first root login must be at the console. **Inferred** (Linny).
-- Since D25 (2026-12-12), with the ISO's key installed, root's password is locked (`usermod -L`) and not expired, so key logins, `sudo`, `su` to root and root's cron work at once, the console refuses every password, and `passwd` over SSH restores console logins. `/etc/shadow` keeps `shadow_t` after the `chroot` from `%post --nochroot`. **Verified** (nested guest, AlmaLinux 10.3).
+- Since D25 (2026-12-12), with the ISO's key installed, root's password is locked (`usermod -p '!'`, since PaulBlart's L1; first `usermod -L`) and not expired, so key logins, `sudo`, `su` to root and root's cron work at once, the console refuses every password, and `passwd` over SSH restores console logins. `/etc/shadow` keeps `shadow_t` after the `chroot` from `%post --nochroot`. **Verified** (nested guest, AlmaLinux 10.3).
 - `ozo-virt-install` passes `inst.ks=<URL>` and the network via `ip=`; these kickstarts use DHCP or their own static `network` lines. **Verified**: both repos.
 
 ## The guard and the ISO's SSH key (D18, D19; Linny, 2026-12-09)
@@ -131,6 +131,8 @@ for its addresses in the full installs. Not Hyper-V; Secure Boot off.
 - A kickstart in a public repo is a published credential set if it contains passwords, hashed or not; hashes can be cracked offline. Prefer locked accounts with `sshkey`. **Inferred** from standard practice.
 
 ## Hypotheses to test
+
+- Since 2026-12-12 the guard writes `ozo-guard: The OS disk is /dev/<name>, at SCSI LUN 0.` to standard error once it has written `/tmp/ozo-disk.cfg`. Anaconda is expected to keep a `%pre`'s output in its logs, copied to `/var/log/anaconda/` on the installed system. **Hypothesis**; at the next install, check with `grep -r ozo-guard /var/log/anaconda/`.
 
 - ~~The lab VM's OS disk (LUN 0) is always `sda` in the installer.~~ **Disproved** on Hyper-V, 2026-12-10: LUN 0 was `sdc` on one start and `sda` on the next (D24).
 - ~~`reboot --eject` ejects the Hyper-V ISO.~~ It does. **Verified** 2026-12-10.

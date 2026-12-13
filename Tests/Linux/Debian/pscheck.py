@@ -1,6 +1,6 @@
 """Helper for run-tests.sh in this folder: parses Debian installer preseed files.
 
-It began as a copy of ozo-preseed-library's tests/pscheck.py, when the lab's
+It began as a copy of OZO-Preseed-Library's tests/pscheck.py, when the lab's
 preseed moved here (2026-12-09). The library keeps its own copy for its
 examples.
 
@@ -159,6 +159,9 @@ HARMLESS_PARTMAN = (
 
 # Tools the disk guard may use besides sleep, logger, debconf-set and the shell's built-ins
 DISK_QUESTIONS = ("partman-auto/disk", "grub-installer/bootdev")
+
+# What a lab guard logs with logger once it has named the disk it chose, followed by "/dev/<name>,"; the install's logs keep it
+CHOSEN_LOG = "The OS disk is"
 
 # The machines' disks the guard must sort out: (description; each disk's SCSI address, name and size in
 # sectors, where 0 means the minimum and -1 one sector less; the kind of refusal, or None if the guard
@@ -1603,7 +1606,7 @@ def machine_disks(disks, minimum):
 
 
 def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
-    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set).
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set; what it logged with logger, one line per call).
 
     machine is a dictionary: disks (each one's SCSI address, name and size in
     sectors), vendor and product (the SMBIOS strings; None for none),
@@ -1656,12 +1659,13 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
         os.makedirs(bin_dir)
         os.makedirs(state)
         answers_file = os.path.join(state, "answers")
+        logged_file = os.path.join(state, "logged")
         console = os.path.join(state, "tty9")
         write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub debconf-set: record the answer
         write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails or set_fails)}\n")
-        # Stub logger: the installer's logger isn't needed here
-        write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
+        # Stub logger: record its arguments, one line per call
+        write_stub(os.path.join(bin_dir, "logger"), f"#!/bin/sh\necho \"$*\" >> '{logged_file}'\nexit 0\n")
         # Determine if there's a udevadm; stub it, as there are no devices to wait for
         if udevadm is not None:
             write_stub(os.path.join(bin_dir, "udevadm"), f"#!/bin/sh\nexit {udevadm}\n")
@@ -1687,14 +1691,32 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
         if os.path.exists(answers_file):
             with open(answers_file, encoding="utf-8", errors="replace") as handle:
                 answers = dict(line.rstrip("\n").split("=", 1) for line in handle)
-        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, answers
+        logged = ""
+        # Determine if the guard logged anything
+        if os.path.exists(logged_file):
+            with open(logged_file, encoding="utf-8", errors="replace") as handle:
+                logged = handle.read()
+        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, answers, logged
+
+
+def ends_settle_early(word):
+    """Return True for a udevadm settle option that can end the wait before the disks are set up: -E, or --exit-if-exists or an abbreviation of it."""
+    name = word.split("=", 1)[0]
+    return word.startswith("-E") or (len(name) > 2 and "--exit-if-exists".startswith(name))
 
 
 def is_settle(command):
-    """Return True for a simple command that runs "udevadm settle --timeout=N", N > 0, unless an && or || before it can skip it."""
+    """Return True for a simple command that runs "udevadm settle --timeout=N", N > 0, and that the guard always waits for.
+
+    The command must be at the top level (in no if, loop, { } or subshell), in the foreground (not sent
+    to the background with &), with no &&, || or | before it, and without -E or --exit-if-exists,
+    which can end the wait early.
+    """
     words = command.words
     timeouts = [word[len("--timeout="):] for word in words[2:] if word.startswith("--timeout=")]
-    return (command.kind == "simple" and words[:2] == ["udevadm", "settle"] and command.before not in ("&&", "||", "|")
+    return (command.kind == "simple" and words[:2] == ["udevadm", "settle"] and command.depth == 0
+            and command.before not in ("&&", "||", "|") and command.after != "&"
+            and not any(ends_settle_early(word) for word in words[2:])
             and len(timeouts) == 1 and timeouts[0].isdigit() and int(timeouts[0]) > 0)
 
 
@@ -1713,8 +1735,9 @@ def check_guard(guard, gib, lab, failures):
     settles = [n for n, c in enumerate(commands) if is_settle(c)]
     # Determine if a lab guard lists the disks before udev has set up those found so far (PaulBlart's L1)
     if lab and (not settles or not listing or settles[0] > listing[0]):
-        failures.append("disk: the disk guard must run 'udevadm settle' before it lists the disks, with a --timeout= above 0 "
-                        "and no && or || before it, or a second disk at LUN 0 detected late could be chosen instead of refused")
+        failures.append("disk: the disk guard must run 'udevadm settle' before it lists the disks: at the top level, in the "
+                        "foreground, with a --timeout= above 0, without -E or --exit-if-exists, and with no && or || before it; "
+                        "otherwise a second disk at LUN 0 detected late could be chosen instead of refused")
     good = {"disks": machine_disks((("0:0:0:0", "sda", 0),), minimum), "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 --- quiet", "keys": None}
     keyed = "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 ozo.rootkey=1 --- quiet"
@@ -1745,7 +1768,7 @@ def check_guard(guard, gib, lab, failures):
     # Iterate over the cases
     for description, changes, kind in cases:
         should_stop = kind is not None
-        code, waited, shown, missing, answers = run_guard(guard, {**good, **changes})
+        code, waited, shown, missing, answers, logged = run_guard(guard, {**good, **changes})
         # Determine if the shell reported a command it couldn't find, whatever the exit code
         if missing and code != 127:
             failures.append(f"disk: the guard in partman/early_command uses a command the test doesn't provide ('{', '.join(missing)}') for {description}, and hides its exit 127; it may use only sleep, logger, debconf-set, the shell's built-ins and {', '.join(GUARD_TOOLS)}")
@@ -1798,23 +1821,31 @@ def check_guard(guard, gib, lab, failures):
         # Determine if the guard changed another answer without stopping
         if not should_stop and answers:
             failures.append(f"disk: the guard in partman/early_command changes {', '.join(answers)} for {description}, which it lets through")
+        # Determine if a lab file's guard didn't log the disk it chose, so the install's logs wouldn't name it
+        if lab and not should_stop and code == 0 and f"{CHOSEN_LOG} {disk}," not in logged:
+            failures.append(f"disk: the guard in partman/early_command doesn't log '{CHOSEN_LOG} {disk}, ...' with logger for {description}, so the install's logs wouldn't name the disk it chose")
+        # Determine if a lab file's guard logged a chosen disk on a machine it refuses
+        if lab and should_stop and CHOSEN_LOG in logged:
+            failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' for {description}, which it must refuse")
     # Determine if the file is a lab file
     if lab:
         # Run the guard on a good machine whose installer can't be told which disk to use
-        code, waited, shown, _missing, _answers = run_guard(guard, good, set_fails=True)
+        code, waited, shown, _missing, _answers, logged = run_guard(guard, good, set_fails=True)
         # Determine if the guard let it through, or didn't say why
         if not waited or "The installer couldn't be told which disk to use." not in shown:
             failures.append(f"disk: the guard in partman/early_command must stop, and say why, if debconf-set fails (exit {code})")
+        # Determine if the guard logged a chosen disk that the installer couldn't be told about
+        if CHOSEN_LOG in logged:
+            failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' although debconf-set failed")
         # Iterate over a udevadm that fails and none at all (D24): the guard must behave as before
         for description, udevadm in (("a udevadm that fails", 1), ("no udevadm", None)):
-            code, waited, shown, missing, answers = run_guard(guard, good, udevadm=udevadm)
+            code, waited, shown, missing, answers, _logged = run_guard(guard, good, udevadm=udevadm)
             chosen = [answers.get(question) for question in DISK_QUESTIONS]
             # Determine if the guard didn't let a good machine through quietly to /dev/sda, or used another missing command
             if code != 0 or waited or shown or chosen != ["/dev/sda"] * len(DISK_QUESTIONS) or [name for name in missing if name != "udevadm"]:
                 failures.append(f"disk: the guard in partman/early_command must ignore {description} and let a good machine through quietly to /dev/sda, but exits {code}, sets {', '.join(DISK_QUESTIONS)} to {chosen}{' and shows a message' if shown else ''}")
         # Run the guard once more, on a machine it refuses, with a sleep and a debconf-set that fail
-
-        code, waited, _shown, _missing, _answers = run_guard(guard, {**good, "disks": []}, sleep_fails=True)
+        code, waited, _shown, _missing, _answers, _logged = run_guard(guard, {**good, "disks": []}, sleep_fails=True)
         # Determine if the guard stopped waiting, or went round its loop without stopping
         if not waited:
             failures.append(f"disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit {code}); use 'while :; do sleep 3600 || tail -f /dev/null; done'")

@@ -26,8 +26,8 @@
 #      - the human's requirements, pinned per file name in REQUIREMENTS
 #        (for the lab VM: static 172.16.1.4/255.255.255.0, gateway
 #        172.16.1.1, name server 1.1.1.1, host name ozo-lab-debian13,
-#        and no disk name), so a change made consistently everywhere still fails;
-#        a lab file (a file name or header URL starting with
+#        and no disk name), so a change made consistently everywhere still
+#        fails; a lab file (a file name or header URL starting with
 #        ozo-linux-lab-, or a first header line naming the OZO Linux Lab)
 #        with no entry fails;
 #      - every account with a password is expired with a top-level
@@ -55,10 +55,10 @@
 #          header's minimum size through, and stops for a missing disk, a
 #          10 GiB one, one a sector under that minimum, and two disks at
 #          SCSI LUN 0. It must choose the disk at LUN 0 whatever its name,
-#          and choose none on a machine it refuses. It's run against
-#          a fake /sys, as nobody when the suite runs as root, with a
-#          minimal PATH, a time limit, and no network where unshare works;
-#          it may run no command by path, or one the shell can't find;
+#          and choose none on a machine it refuses. It's run against a fake
+#          /sys, as nobody when the suite runs as root, with a minimal
+#          PATH, a time limit, and no network where unshare works; it may
+#          run no command by path, or one the shell can't find;
 #        - for lab files only, no preseed/early_command, which could replace
 #          the guard unseen;
 #        - for lab files only, that guard must also stop on any computer
@@ -67,10 +67,13 @@
 #          public key on the ISO. Whenever it stops, it must show a message
 #          with the right reason on console 9, take back the answers that
 #          let partitioning run unasked, and wait for good, even if sleep
-#          or debconf-set fails. Before it lists the disks it must run
-#          "udevadm settle --timeout=N" (N above 0, not behind && or ||),
-#          and a udevadm that fails or is missing must change nothing;
-
+#          or debconf-set fails, and log no disk. When it lets an install
+#          through, it must log "The OS disk is /dev/<name>, ..." with
+#          logger, naming the disk it chose, and only once both debconf-set
+#          calls have worked. Before it lists the disks, it must run
+#          "udevadm settle --timeout=N" (N above 0) at the top level, in the
+#          foreground, without -E or --exit-if-exists and not behind && or
+#          ||; a udevadm that fails or is missing must change nothing;
 #        - a numeric partman-auto-lvm/guided_size is at least the total of
 #          the recipe's logical volumes, and one that fills the volume
 #          group ("max", 100% or none) fails when the last volume has a
@@ -78,7 +81,8 @@
 #        - the recipe's minimum sizes fit the header's minimum disk, and
 #          guided_size fits its volume group;
 #        - no command setting but the guard runs debconf-set or
-#          debconf-set-selections and names partman-auto/disk or grub-installer/bootdev;
+#          debconf-set-selections and names partman-auto/disk or
+#          grub-installer/bootdev;
 #      - nothing touches SSH or APT configuration except the echo writes
 #        the checks read, "mkdir -p" of sshd_config.d and a chmod (not
 #        group- or world-writable) of a file those writes made; nothing
@@ -97,10 +101,9 @@
 #        lock that fails; and no public key in the preseed itself;
 #      - SSH: openssh-server preseeded to keys-only, and a late_command
 #        drop-in with PermitRootLogin prohibit-password (its old name
-#        without-password, or no),
-#        PasswordAuthentication no and KbdInteractiveAuthentication no
-#        (ChallengeResponseAuthentication counts as the latter), and no
-#        Match or Include;
+#        without-password, or no), PasswordAuthentication no and
+#        KbdInteractiveAuthentication no (ChallengeResponseAuthentication
+#        counts as the latter), and no Match or Include;
 #      - automatic updates: unattended-upgrades is installed and turned
 #        on; a late_command APT file, read after the package's own
 #        (52... or later), sets Update-Package-Lists and Unattended-Upgrade

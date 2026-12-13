@@ -127,7 +127,7 @@ The client sets three policies for every account that signs in later, so a new l
 - no Microsoft Edge first-run pages.
 
 ## The Linux installer files
-`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. `ozo-lab-customize-isos` builds each file into a custom ISO, and `ozo-lab-create-vms -Linux` creates the VMs. The files have been tested in nested VMs, but nobody has installed a Hyper-V VM from the custom ISOs yet.
+`Builds/AlmaLinux` and `Builds/Debian` each hold an installer answer file for one VM of the OZO Linux Lab: AlmaLinux 10 and Debian 13, as Hyper-V Generation 2 VMs on the lab network. `ozo-lab-customize-isos` builds each file into a custom ISO, and `ozo-lab-create-vms -Linux` creates the VMs. The files have been tested in nested VMs and installed on Hyper-V VMs from the custom ISOs.
 
 Each VM gets a static address, so it doesn't need the domain controller. It also gets automatic updates that never restart it, and test tools that include MariaDB (listening on the VM itself only) and OpenZFS. The header of each file lists what it installs, the VM it expects, and known pitfalls.
 
@@ -144,6 +144,8 @@ Each install erases the VM's first disk, without asking, and leaves the VM's oth
 It then shows the reason and waits until you turn the VM off. On Debian, a damaged key stops the install near its end instead, with an error message.
 
 The install can't tell one Hyper-V VM from another, so attach each ISO only to the VM it's for.
+
+**Warning:** never attach a data disk at SCSI location (LUN) 0. The install takes whatever disk is there for the OS disk, so a data disk there in place of the OS disk is erased if it's big enough (70 GiB for AlmaLinux, 36 GiB for Debian). `ozo-lab-create-vms -Linux` always puts the OS disk at location 0 and the data disks after it.
 
 If you suspect that someone has broken into a Linux VM, delete the VM **and all its disks**. Reinstalling isn't enough, because it keeps the data disks.
 
@@ -265,7 +267,7 @@ Then, from the repository root, run:
 pwsh -NoProfile -File .\Tests\Invoke-LinuxTests.ps1
 ```
 
-In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. A run of both takes about 30 minutes (27 on 2026-12-12). The script exits with one of these codes:
+In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. A run of both takes about 27 minutes. The script exits with one of these codes:
 
 |Exit code|Meaning|
 |---------|-------|

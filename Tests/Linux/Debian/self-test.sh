@@ -25,14 +25,16 @@
 #              (r01-r05), renamed copies of the lab file (r06-r08) and the
 #              host name (r09-r13)
 #   w01-w44    the password expiry and other ways to set a password
-#   d01-d79    the target disk and the guard (d74-d79: udevadm settle before
-#              the disks are listed, as a command with a timeout, whose
-#              failure is ignored; d63-d73: the disk at SCSI LUN 0,
-#              whatever its name; d22-d25: ways to reach the real /sys,
-#              refused; d26-d32: Hyper-V virtual machines only; d33-d35: the
-#              message when it refuses an install; d36-d39: a missing SSH
-#              public key, and a guard that stops or talks when it
-#              shouldn't; d40-d41: 'or try again' for a wrong disk only;
+#   d01-d86    the target disk and the guard (d84-d86: the chosen disk logged
+#              by name, only once the installer has been told; d74-d83:
+#              udevadm settle before the disks are listed, as a command with
+#              a timeout whose failure is ignored, at the top level, in the
+#              foreground and without -E or --exit-if-exists; d63-d73: the
+#              disk at SCSI LUN 0, whatever its name; d22-d25: ways to reach
+#              the real /sys, refused; d26-d32: Hyper-V virtual machines
+#              only; d33-d35: the message when it refuses an install;
+#              d36-d39: a missing SSH public key, and a guard that stops or
+#              talks when it shouldn't; d40-d41: 'or try again' for a wrong disk only;
 #              d42-d45, d51-d52: a wait that never ends or spins;
 #              d46-d50, d53-d54: the answers a refusal takes back;
 #              d55-d56: no preseed/early_command; d57-d60: the reason shown;
@@ -43,7 +45,6 @@
 #              the check that authorized_keys ends with the keys, with the
 #              lock and un-expiry only after it, once each, unconditional
 #              (key27-key31)
-
 #   l01-l17    a guided_size smaller than the logical volumes, one the checks
 #              can't read, or one that fills the volume group, so the last
 #              volume outgrows its maximum; and a recipe or guided_size too
@@ -636,6 +637,30 @@ expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'ud
 new_case d79-guard-settle-failure-stops "$LAB"
 sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=30 2>/dev/null || exit 1; \\\n"
 expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command must ignore a udevadm that fails and let a good machine through quietly to /dev/sda, but exits 1" "must ignore no udevadm and let a good machine through quietly to /dev/sda, but exits 1"
+# udevadm settle at the top level, in the foreground, with no option that ends the wait early (Contesta's audit)
+new_case d80-guard-settle-in-if "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    if true; then udevadm settle --timeout=30 2>/dev/null || :; fi; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d81-guard-settle-in-background "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=30 2>/dev/null & \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d82-guard-settle-exit-if-exists-short "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=30 -E /dev/sda 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d83-guard-settle-exit-if-exists-long "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=30 --exit-if-exists=/dev/sda 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+# The guard logs the disk it chose, and only once the installer has been told
+new_case d84-guard-no-disk-log "$LAB"
+sub "        test -n \"\$reason\" || logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n" ""
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command doesn't log 'The OS disk is /dev/sda, ...' with logger for a first disk of the minimum size"
+new_case d85-guard-disk-log-by-name "$LAB"
+sub "The OS disk is /dev/\$1," "The OS disk is /dev/sda,"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command doesn't log 'The OS disk is /dev/sdc, ...' with logger for data disks before the first disk"
+new_case d86-guard-disk-log-before-debconf "$LAB"
+sub "        test -n \"\$reason\" || logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n" ""
+sub "    if test -z \"\$reason\"; then \\\n        for question" "    if test -z \"\$reason\"; then \\\n        logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n        for question"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' although debconf-set failed"
 
 }
 new_case d05-guard-threshold "$LAB"

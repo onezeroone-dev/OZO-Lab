@@ -1,6 +1,6 @@
 """Helper for run-tests.sh in this folder: parses kickstart files with pykickstart.
 
-It began as a copy of ozo-kickstart-library's tests/kscheck.py, when the lab's
+It began as a copy of OZO-Kickstart-Library's tests/kscheck.py, when the lab's
 kickstart moved here (2026-12-09). The library keeps its own copy for its
 example guests, without the lab checks.
 
@@ -50,7 +50,7 @@ SCRIPT_NAMES = {
     KS_SCRIPT_ONERROR: "onerror",
 }
 
-# Where ozo-kickstart-library's example guests are published; a lab kickstart must not name it
+# Where OZO-Kickstart-Library's example guests are published; a lab kickstart must not name it
 PUBLISH_URL = "https://repositories.onezeroone.dev/ks/"
 
 # The OZO Linux Lab VMs: the human's literal requirements, by file name.
@@ -90,6 +90,9 @@ WAIT_ROUNDS = 20
 
 # The file the guard writes and the kickstart includes: the lines that name the OS disk
 DISK_FILE = "/tmp/ozo-disk.cfg"
+
+# What the guard writes to standard error once it has named the disk it chose, followed by "/dev/<name>,"; the install's logs keep it
+CHOSEN_LOG = "ozo-guard: The OS disk is"
 
 # The machines' disks the guard must sort out: (description; each disk's SCSI address, name and size in
 # sectors, where 0 means the minimum and -1 one sector less; the kind of refusal, or None if the guard
@@ -1925,7 +1928,7 @@ def write_wait_stubs(bin_dir, state, sleep_fails):
 
 
 def run_guard(guard, machine, sleep_fails=False, udevadm=0):
-    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; its DISK_FILE, or None).
+    """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; its DISK_FILE, or None; what it wrote to standard error).
 
     machine is a dictionary: disks (each one's SCSI address, name and size
     in sectors), vendor and product (the SMBIOS strings; None for none),
@@ -1989,9 +1992,10 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
         errors = os.path.join(work, "stderr")
         code = sandboxed(command, "/bin/sh", work, environment, errors)
         with open(errors, encoding="utf-8", errors="replace") as handle:
-            # bash says "/bin/sh: line 1: <name>: command not found"; dash "/bin/sh: 1: <name>: not found"
-            missing = sorted(set(re.findall(r"^\S*sh: (?:line \d+: |\d+: )?(.+?): (?:command )?not found$",
-                                            handle.read(), re.MULTILINE)))
+            logged = handle.read()
+        # bash says "/bin/sh: line 1: <name>: command not found"; dash "/bin/sh: 1: <name>: not found"
+        missing = sorted(set(re.findall(r"^\S*sh: (?:line \d+: |\d+: )?(.+?): (?:command )?not found$",
+                                        logged, re.MULTILINE)))
         shown = ""
         # Determine if the guard wrote to console 9
         if os.path.exists(console):
@@ -2002,7 +2006,7 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
         if os.path.exists(disk_file):
             with open(disk_file, encoding="utf-8", errors="replace") as handle:
                 chosen = handle.read()
-        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, chosen
+        return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, chosen, logged
 
 
 def layout_mib(handler):
@@ -2017,11 +2021,23 @@ def machine_disks(disks, minimum):
     return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
 
 
+def ends_settle_early(word):
+    """Return True for a udevadm settle option that can end the wait before the disks are set up: -E, or --exit-if-exists or an abbreviation of it."""
+    name = word.split("=", 1)[0]
+    return word.startswith("-E") or (len(name) > 2 and "--exit-if-exists".startswith(name))
+
+
 def is_settle(command):
-    """Return True for a command that runs "udevadm settle --timeout=N", N > 0, unless an && or || before it can skip it."""
+    """Return True for a command that runs "udevadm settle --timeout=N", N > 0, and that the guard always waits for.
+
+    The command must be at the top level (in no if, loop or { }), in the foreground (not sent to the
+    background with &), with no && or || before it that could skip it, and without -E or
+    --exit-if-exists, which can end the wait early.
+    """
     words = command.words
     timeouts = [w[len("--timeout="):] for w in words[2:] if w.startswith("--timeout=")]
-    return (words[:2] == ["udevadm", "settle"] and command.before in PLAIN + ("then", "else", "do")
+    return (words[:2] == ["udevadm", "settle"] and command.depth == 0 and command.before in PLAIN
+            and command.after != "&" and not any(ends_settle_early(w) for w in words[2:])
             and len(timeouts) == 1 and timeouts[0].isdigit() and int(timeouts[0]) > 0)
 
 
@@ -2076,9 +2092,9 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
     settles = [n for n, c in enumerate(commands) if is_settle(c)]
     # Determine if the guard lists the disks before udev has set up those found so far (PaulBlart's L1)
     if not settles or not listing or settles[0] > listing[0]:
-        failures.append("lab: the disk guard must run 'udevadm settle' before it lists the disks, with a --timeout= "
-                        "above 0 and no && or || before it, or a second disk at LUN 0 detected late could be chosen "
-                        "instead of refused")
+        failures.append("lab: the disk guard must run 'udevadm settle' before it lists the disks: at the top level, in "
+                        "the foreground, with a --timeout= above 0, without -E or --exit-if-exists, and with no && or "
+                        "|| before it; otherwise a second disk at LUN 0 detected late could be chosen instead of refused")
     problems = guard_command_problems(guard)
     # Determine if the guard runs commands by path, or ones worked out at run time
     if problems:
@@ -2125,7 +2141,7 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
         should_stop = kind is not None
         machine = dict(good)
         machine.update(changes)
-        code, waited, shown, missing, chosen = run_guard(guard, machine)
+        code, waited, shown, missing, chosen, logged = run_guard(guard, machine)
         # Determine if the shell reported a command it couldn't find, whatever the exit code
         if missing and code != 127:
             failures.append("lab: the disk guard uses a command the test doesn't provide ('%s') for %s, and "
@@ -2164,9 +2180,16 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
         # Determine if it named a disk on a machine it refuses
         if should_stop and chosen is not None:
             failures.append("lab: the disk guard writes %s for %s, which it must refuse" % (DISK_FILE, description))
+        # Determine if it logged a chosen disk on a machine it refuses
+        if should_stop and CHOSEN_LOG in logged:
+            failures.append("lab: the disk guard logs '%s ...' for %s, which it must refuse" % (CHOSEN_LOG, description))
         # Determine if it should have chosen a disk
         if not should_stop and code == 0:
             expected = dict((text, name) for text, _disks, _refusal, name in DISK_CASES).get(description, "sda")
+            # Determine if it didn't log the disk it chose, so the install's logs wouldn't name it
+            if "%s /dev/%s," % (CHOSEN_LOG, expected) not in logged:
+                failures.append("lab: the disk guard doesn't log '%s /dev/%s, ...' on standard error for %s, so the "
+                                "install's logs wouldn't name the disk it chose" % (CHOSEN_LOG, expected, description))
             found = []
             check_lab_disk(parse(version, path, chosen or ""), expected, found)
             failures.extend("%s (for %s)" % (failure, description) for failure in found)
@@ -2180,7 +2203,7 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
             failures.append("lab: the disk guard shows a message for %s, which it lets through" % description)
     # Iterate over a udevadm that fails and none at all (D24): the guard must behave as before
     for description, udevadm in (("a udevadm that fails", 1), ("no udevadm", None)):
-        code, waited, shown, missing, chosen = run_guard(guard, good, udevadm=udevadm)
+        code, waited, shown, missing, chosen, _logged = run_guard(guard, good, udevadm=udevadm)
         found = []
         # Determine if the guard didn't let a good machine through quietly, or used another missing command
         if code != 0 or waited or shown or [name for name in missing if name != "udevadm"]:
