@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-13 (consultant: v2.0.0 released)
+
+- Agents: the consultant.
+- CHANGELOG: every 2.0.0 row dated 2026-Dec-13 (the human). PR #5 squash-merged (merge commit `fa926cf2b1cc5788b359ee3642ac100ddc12e09f`); release v2.0.0 (immutable): https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.0.0. `development` rebuilt from `main`.
+
 ## 2026-12-13 (consultant: pre-release legal pass; handoff)
 
 - Agents: the consultant, Lawra, Commela.

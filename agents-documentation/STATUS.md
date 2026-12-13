@@ -16,7 +16,7 @@ inside the AD VMs keeps "AD". Next release **v2.0.0** (D6), immutable (D8).
   archive` of `development`, all four ISOs and lab VMs rebuilt. D14 Verified
   ("exists after 26 tries"), D15 Verified (final restart, setup task gone,
   autologon off); the Linux twins passed round 5 (global `FIRST-INSTALL.md`).
-- **Ready to release.** Nothing blocks v2.0.0.
+- **v2.0.0 released 2026-12-13.**
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
 equivalent, 220/220 (rerun after the README edits 2026-12-13, exit 0); Linux
@@ -30,16 +30,11 @@ None.
 
 ## Next steps
 
-1. **Release v2.0.0** (global STATUS step 8, OVERVIEW.md release order):
-   - Set the CHANGELOG date: every `2.0.0` row reads `2026-Dec-05`
-     (provisional); change them to the release date, keeping that format.
-   - `merge-release` (skill): squash `development` into `main`, tag `v2.0.0`,
-     title "Version 2.0.0". Releases are immutable: check the tree first
-     (`.gitattributes` `export-ignore` keeps development files out of the
-     archive).
-   - Give the full commit SHA of the tag to Implement-Prerequisites (its
-     step 2a: `-LabReleaseCommit` default, `# RELEASE STEP:` comment, its
-     test, rerun its suite).
+1. **Released v2.0.0 on 2026-12-13** (immutable;
+   https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.0.0). The tag's
+   commit, `fa926cf2b1cc5788b359ee3642ac100ddc12e09f`, goes into
+   Implement-Prerequisites next (OVERVIEW.md release step 2a; that repo's
+   work, not this one's).
 2. **Optional, Linny (Contesta's Low notes, LOG.md entry of 2026-12-13):** an
    AlmaLinux once-only check for the log line (LA9); loosen pscheck's tag
    regex (`Tests/Linux/Debian/pscheck.py:285`) to accept `--tag ozo-guard`,
