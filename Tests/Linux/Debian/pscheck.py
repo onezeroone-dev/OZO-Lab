@@ -32,6 +32,7 @@ Run it with "python3 -I" so nothing is imported from the current directory.
 """
 
 import collections
+import datetime
 import functools
 import ipaddress
 import os
@@ -210,6 +211,60 @@ done
 test "$found" -eq 1 || exit 255
 """
 
+# The only password commands allowed after root's expiry, and only in the key block once the ISO's
+# key is written: lock root's password by replacing its hash with "!" (usermod -L would keep the
+# published hash behind the "!", for an unlock to bring back), then lift the expiry by emptying
+# the last change (a date would depend on the installer's clock). check_lab_key runs them on a
+# fake shadow file, to prove the order and that every other case leaves the password expired.
+KEY_LOCK = ["chroot", "/target", "usermod", "-p", "!", "root"]
+KEY_UNEXPIRE = ["chroot", "/target", "chage", "-d", "-1", "root"]
+
+# Root's line in the fake shadow file: a password, expired (last changed on day 0), never too old
+SHADOW_ROOT = "root:$6$salt$hash:0:0:99999:7:::\n"
+
+# Stubs for the fake installed system at {target}, run by the chroot stub: "usermod -p ! root" and
+# "chage -d -1 root", and the older "usermod -L root" (which keeps the hash behind a "!") and
+# "chage -d <date> root", on {target}/etc/shadow; each fails as told by a file named after it
+SHADOW_STUB = """#!/bin/sh
+PATH='{bin}'
+test ! -e '{target}/../fail-{name}' || exit 1
+shadow='{target}/etc/shadow'
+case "$#:$*" in
+    {pattern}) ;;
+    *) echo "{name} stub: unexpected arguments: $*" >&2; exit 2 ;;
+esac
+awk -F: -v OFS=: -v value="$2" '{program}' "$shadow" > "$shadow.new" && mv "$shadow.new" "$shadow"
+"""
+SHADOW_STUBS = {
+    "usermod": ('"2:-L root"|"3:-p ! root"',
+                '$1 == "root" { if (value == "!") $2 = "!"; else if ($2 !~ /^!/) $2 = "!" $2 } 1'),
+    "chage": ('"3:-d "*" root"', '$1 == "root" { $3 = (value == "-1" ? "" : value) } 1'),
+}
+
+# The date stub: the installer's clock at its worst, never set, so "date +%F" gives 1970-01-01 (day 0)
+DATE_STUB = """#!/bin/sh
+test "$*" = '+%F' || exit 125
+echo 1970-01-01
+"""
+
+# Root's password after the key block, as (locked, expired): with the ISO's key, locked and not
+# expired; with none, or after a failure, as late_command left it; and FOLDER, for an
+# authorized_keys that is a folder and so can't be written
+LOCKED = (True, False)
+EXPIRED = (False, True)
+FOLDER = object()
+# A fault for the key section: appending the ISO's key file stores only its first line, and exits 0.
+# Only a cat whose output isn't a pipe (so not "$(cat ...)") and that reads only that file does it
+APPEND = "append"
+APPEND_STUB = """#!/bin/sh
+if test "$#" -eq 1 && test "$1" = '{keys}' && test ! -p /dev/stdout; then
+    head -n 1 "$1"
+    exit 0
+fi
+exec '{cat}' "$@"
+"""
+
+
 # A real SSH public key, as text
 PUBLIC_KEY = re.compile(r"(ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9-]+|sk-[a-z0-9@.-]+)\s+AAAA")
 
@@ -245,6 +300,10 @@ class Command:
         self.redirects = []
         self.children = []
         self.start = 0
+        # The compound command it's directly inside (None at the top level), and which part of it:
+        # "cond" for an if's or loop's condition, then "then", "else", "elif", "elif-then" or "do"; "body" for the rest
+        self.parent = None
+        self.branch = None
 
 
 class Preseed:
@@ -560,12 +619,21 @@ def split_commands(text):
     """
     commands = []
     stack = []
+    branches = []
     depth = 0
     current = None
     last = None
     before = "start"
     words = tokens(text)
     index = 0
+
+    # make function; return a new command, recording the compound command it's in and which part of it
+    def make(kind):
+        command = Command(kind, before, depth)
+        command.parent = stack[-1] if stack else None
+        command.branch = branches[-1] if branches else None
+        return command
+
     # Iterate over the tokens
     while index < len(words):
         token = words[index]
@@ -597,7 +665,7 @@ def split_commands(text):
                 holder = current or last
                 # Determine if the redirection starts a command of its own
                 if holder is None:
-                    current = Command("simple", before, depth)
+                    current = make("simple")
                     holder = current
                 holder.redirects.append((operator, words[index]))
                 index += 1
@@ -607,10 +675,11 @@ def split_commands(text):
                 # Determine if it follows a word, as in a function definition
                 if current is not None or last is not None:
                     raise ShellError("a function definition, or a '(' inside a command")
-                entry = Command("(", before, depth)
+                entry = make("(")
                 commands.append(entry)
                 entry.start = len(commands)
                 stack.append(entry)
+                branches.append("body")
                 depth += 1
                 before = "("
                 continue
@@ -622,6 +691,7 @@ def split_commands(text):
             if not stack or stack[-1].kind != "(":
                 raise ShellError("a ')' with no matching '(' (a case pattern?)")
             entry = stack.pop()
+            branches.pop()
             entry.children = commands[entry.start:]
             depth -= 1
             last = entry
@@ -638,10 +708,11 @@ def split_commands(text):
                 raise ShellError("'case'")
             # Determine if the word opens a compound command
             if word in OPENERS:
-                entry = Command(word, before, depth)
+                entry = make(word)
                 commands.append(entry)
                 entry.start = len(commands)
                 stack.append(entry)
+                branches.append("cond" if word in ("if", "while", "until") else "do" if word == "for" else "body")
                 depth += 1
                 before = word
                 last = None
@@ -658,6 +729,9 @@ def split_commands(text):
                 continue
             # Determine if the word continues a compound command
             if word in CONTINUERS:
+                # Determine if a compound command is open; "then" after "elif" starts that elif's part, not the if's
+                if branches:
+                    branches[-1] = "elif-then" if word == "then" and branches[-1] == "elif" else word
                 before = word
                 last = None
                 continue
@@ -667,6 +741,7 @@ def split_commands(text):
                 if not stack or stack[-1].kind not in CLOSERS[word]:
                     raise ShellError(f"an unmatched '{word}'")
                 entry = stack.pop()
+                branches.pop()
                 entry.children = commands[entry.start:]
                 depth -= 1
                 last = entry
@@ -674,8 +749,9 @@ def split_commands(text):
                 continue
         # Word belongs to a simple command; start one if needed
         if current is None:
-            current = Command("simple", before, depth)
+            current = make("simple")
         current.words.append(word)
+
         current.tokens.append(token)
     # Determine if a command is left at the end
     if current is not None:
@@ -928,6 +1004,49 @@ def check_requirements(preseed, failures):
             failures.append(f"requirements: {question} is {preseed.get(question)!r}, expected {value!r}")
 
 
+def key_blocks(commands):
+    """Return the "if test -s <key file>; then ...; fi" commands among late_command's commands."""
+    return [command for command in commands
+            if command.kind == "if" and command.children and command.children[0].words == ["test", "-s", KEY_FILE]]
+
+
+def is_key_check(words):
+    """Return True for the test that authorized_keys now ends with the ISO's keys: test "$(tail -c ... authorized_keys)" = "$(cat ...)"."""
+    return (len(words) == 4 and words[0] == "test" and words[2] == "=" and "tail -c" in words[1]
+            and "authorized_keys" in words[1] and words[3].startswith("$(cat "))
+
+
+def key_exempt(commands):
+    """Return the ids of the key block's lock and un-expiry, if each is where its failure can't leave the published password in use.
+
+    Each must appear exactly once in late_command, unconditionally (not
+    joined with &&, || or |), as a statement directly in the then-part of
+    the first key block, after an equally plain test that authorized_keys
+    ends with the ISO's keys. Anywhere else, including after "else" or in a
+    nested block, it gets no exemption, so the policy checks fail it.
+    """
+    # Control variable
+    exempt = set()
+    blocks = key_blocks(commands)
+    # Determine if there's no key block
+    if not blocks:
+        return exempt
+
+    # plain function; return whether a command is an unconditional statement of the key block's then-part
+    def plain(command):
+        return (command.kind == "simple" and command.parent is blocks[0] and command.branch == "then"
+                and command.before in ("then", ";") and command.after == ";")
+
+    checks = [n for n, c in enumerate(commands) if plain(c) and is_key_check(c.words)]
+    # Iterate over the lock and the un-expiry; exempt each that is alone, plain and after the check
+    for words in (KEY_LOCK, KEY_UNEXPIRE):
+        found = [n for n, c in enumerate(commands) if c.kind == "simple" and c.words == words]
+        # Determine if it appears once, plainly, after the check
+        if len(found) == 1 and checks and found[0] > checks[0] and plain(commands[found[0]]):
+            exempt.add(id(commands[found[0]]))
+    return exempt
+
+
 def check_passwords(preseed, failures):
     """Every account with a password is expired by a reliable top-level chage that runs last in late_command."""
     # Iterate over the password pairs; a mismatch makes the installer ask
@@ -937,10 +1056,14 @@ def check_passwords(preseed, failures):
             failures.append(f"policy: {first} and {second} differ, so the installer would stop and ask")
     # Iterate over the command settings; no other way to set a password
     for question in COMMAND_SETTINGS:
+        commands = preseed.commands(question) or []
+        # The key block's lock replaces root's hash with "!", which sets no password; check_lab_key runs it
+        key_locks = {i for i in (key_exempt(commands) if question == "preseed/late_command" else ())
+                     if [c for c in commands if id(c) == i and c.words == KEY_LOCK]}
         # Iterate over the simple commands
-        for command in preseed.commands(question) or []:
-            # Determine if the command is compound
-            if command.kind != "simple":
+        for command in commands:
+            # Determine if the command is compound, or the key block's lock
+            if command.kind != "simple" or id(command) in key_locks:
                 continue
             base, arguments = command_name(command.words)
             label = password_setter([base] + arguments) if base else None
@@ -1013,10 +1136,13 @@ def check_passwords(preseed, failures):
         # Determine if a lab file's late_command runs anything else first, whose failure would leave the published password in use
         if is_lab(preseed) and name == "root" and before:
             failures.append(f"policy: 'in-target chage -d 0 {name}' must come straight after 'set -e' in preseed/late_command, or a step that fails before it would leave the published password unexpired")
+        # Root's key block may lock root's password and then lift the expiry, where key_exempt finds them, and nothing else; check_lab_key runs them
+        allowed = key_exempt(commands) if name == "root" else set()
+
         # Iterate over the commands after the chage; none may change passwords or their ageing
         for command in commands[found + 1:]:
-            # Determine if the command is simple and not another account's expiry
-            if command.kind != "simple" or chage_target(command.words) is not None:
+            # Determine if the command is simple and not another account's expiry, or the key block's lock or un-expiry
+            if command.kind != "simple" or chage_target(command.words) is not None or id(command) in allowed:
                 continue
             # Any word naming a password command counts, so wrappers such as xargs, timeout or runuser can't hide one; /etc/passwd and the like are files
             named = [word for word in command.words if os.path.basename(word) in PASSWORD_COMMANDS and "/etc/" not in word]
@@ -1476,7 +1602,7 @@ def machine_disks(disks, minimum):
     return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
 
 
-def run_guard(guard, machine, sleep_fails=False, set_fails=False):
+def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
     """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set).
 
     machine is a dictionary: disks (each one's SCSI address, name and size in
@@ -1536,6 +1662,9 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False):
         write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails or set_fails)}\n")
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
+        # Determine if there's a udevadm; stub it, as there are no devices to wait for
+        if udevadm is not None:
+            write_stub(os.path.join(bin_dir, "udevadm"), f"#!/bin/sh\nexit {udevadm}\n")
         link_tools([tool for tool in GUARD_TOOLS if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
         command = guard
         # Iterate over the paths the guard uses; point each at its fake
@@ -1561,6 +1690,14 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False):
         return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, answers
 
 
+def is_settle(command):
+    """Return True for a simple command that runs "udevadm settle --timeout=N", N > 0, unless an && or || before it can skip it."""
+    words = command.words
+    timeouts = [word[len("--timeout="):] for word in words[2:] if word.startswith("--timeout=")]
+    return (command.kind == "simple" and words[:2] == ["udevadm", "settle"] and command.before not in ("&&", "||", "|")
+            and len(timeouts) == 1 and timeouts[0].isdigit() and int(timeouts[0]) > 0)
+
+
 def check_guard(guard, gib, lab, failures):
     """The guard chooses the one disk at SCSI LUN 0, whatever its name, and stops if there's none, more than one, or too small a one.
 
@@ -1568,6 +1705,16 @@ def check_guard(guard, gib, lab, failures):
     and for a missing SSH public key, and show a plain message when it stops.
     """
     minimum = gib * 1024 * 1024 * 2
+    try:
+        commands = split_commands(guard)
+    except ShellError:
+        commands = []
+    listing = [n for n, c in enumerate(commands) if [w for w in c.words if "/sys/bus/scsi/devices" in w]]
+    settles = [n for n, c in enumerate(commands) if is_settle(c)]
+    # Determine if a lab guard lists the disks before udev has set up those found so far (PaulBlart's L1)
+    if lab and (not settles or not listing or settles[0] > listing[0]):
+        failures.append("disk: the disk guard must run 'udevadm settle' before it lists the disks, with a --timeout= above 0 "
+                        "and no && or || before it, or a second disk at LUN 0 detected late could be chosen instead of refused")
     good = {"disks": machine_disks((("0:0:0:0", "sda", 0),), minimum), "vendor": HYPERV[0], "product": HYPERV[1],
             "cmdline": "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 --- quiet", "keys": None}
     keyed = "BOOT_IMAGE=/install.amd/vmlinuz priority=critical vga=788 ozo.rootkey=1 --- quiet"
@@ -1658,30 +1805,86 @@ def check_guard(guard, gib, lab, failures):
         # Determine if the guard let it through, or didn't say why
         if not waited or "The installer couldn't be told which disk to use." not in shown:
             failures.append(f"disk: the guard in partman/early_command must stop, and say why, if debconf-set fails (exit {code})")
+        # Iterate over a udevadm that fails and none at all (D24): the guard must behave as before
+        for description, udevadm in (("a udevadm that fails", 1), ("no udevadm", None)):
+            code, waited, shown, missing, answers = run_guard(guard, good, udevadm=udevadm)
+            chosen = [answers.get(question) for question in DISK_QUESTIONS]
+            # Determine if the guard didn't let a good machine through quietly to /dev/sda, or used another missing command
+            if code != 0 or waited or shown or chosen != ["/dev/sda"] * len(DISK_QUESTIONS) or [name for name in missing if name != "udevadm"]:
+                failures.append(f"disk: the guard in partman/early_command must ignore {description} and let a good machine through quietly to /dev/sda, but exits {code}, sets {', '.join(DISK_QUESTIONS)} to {chosen}{' and shows a message' if shown else ''}")
         # Run the guard once more, on a machine it refuses, with a sleep and a debconf-set that fail
+
         code, waited, _shown, _missing, _answers = run_guard(guard, {**good, "disks": []}, sleep_fails=True)
         # Determine if the guard stopped waiting, or went round its loop without stopping
         if not waited:
             failures.append(f"disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit {code}); use 'while :; do sleep 3600 || tail -f /dev/null; done'")
 
 
-def run_key_block(block, keys, existing):
-    """Run late_command's key block on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its log or None).
+def shadow_state(target):
+    """Return (locked, expired) for root in a fake installed system's shadow file; expired if it can't tell.
+
+    The same rule as the kickstart library's: locked if the password field
+    holds only "!" or "*", no hash (a hash kept behind a "!", as usermod -L
+    leaves it, counts as not locked, because an unlock brings the published
+    password back); expired, as pam_unix sees it with no maximum age, if
+    the last change is day 0. An empty last change is not expired. A date
+    is turned into its day; the date stub's clock reads 1970-01-01, as an
+    installer's unset clock would. Anything unreadable counts as the
+    published password in use.
+    """
+    try:
+        with open(os.path.join(target, "etc", "shadow"), encoding="ascii") as handle:
+            fields = [line.split(":") for line in handle.read().splitlines() if line.startswith("root:")][0]
+        locked = re.match(r"^[!*]+$", fields[1]) is not None
+        changed = fields[2]
+        # Determine if the last change is empty, which never expires
+        if changed == "":
+            return locked, False
+        # Determine if the last change is a date, as "chage -d YYYY-MM-DD" takes it, or a day number
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", changed):
+            changed = (datetime.date.fromisoformat(changed) - datetime.date(1970, 1, 1)).days
+        return locked, int(changed) == 0
+    except (OSError, IndexError, ValueError):
+        return False, True
+
+
+def password_words(state):
+    """Return a (locked, expired) state in words, for messages."""
+    return f"{'locked' if state[0] else 'not locked'} and {'expired' if state[1] else 'not expired'}"
+
+
+def run_key_block(block, keys, existing, fail=None):
+    """Run late_command's key block on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its log or None, (locked, expired)).
 
     keys is the ISO's key file and existing is root's authorized_keys
-    before the block runs; None for none. Sandboxed as in run_guard. As in
-    the installer, ssh-keygen isn't on the PATH: only the chroot stub finds
-    it, and only for the fake /target.
+    before the block runs; None for none, or FOLDER to make it a folder,
+    which can't be written. fail names a command that fails in the
+    installed system (usermod or chage), or is APPEND for a cat that
+    appends only the first line of the ISO's key file and exits 0 (so only
+    the check that authorized_keys ends with the keys can stop the block).
+    Root's password starts expired, as late_command leaves it. Sandboxed as in run_guard. As in the installer,
+    ssh-keygen, usermod and chage aren't on the PATH: only the chroot stub
+    finds them, and only for the fake /target.
     """
     with tempfile.TemporaryDirectory() as work:
         bin_dir = os.path.join(work, "bin")
-        root = os.path.join(work, "state", "target", "root")
+        target = os.path.join(work, "state", "target")
+        root = os.path.join(target, "root")
         folder = os.path.join(root, ".ssh")
         path = os.path.join(folder, "authorized_keys")
         os.makedirs(bin_dir)
         os.makedirs(root)
-        # Determine if root already has an authorized_keys
-        if existing is not None:
+        os.makedirs(os.path.join(target, "etc"))
+        with open(os.path.join(target, "etc", "shadow"), "w", encoding="ascii") as handle:
+            handle.write(SHADOW_ROOT)
+        # Determine if a command in the installed system should fail
+        if fail:
+            open(os.path.join(work, "state", "fail-" + fail), "w", encoding="ascii").close()
+        # Determine if root's authorized_keys should be a folder, which can't be written
+        if existing is FOLDER:
+            os.makedirs(path)
+        # ElseIf determine if root already has an authorized_keys
+        elif existing is not None:
             os.makedirs(folder, 0o755)
             with open(path, "w", encoding="ascii") as handle:
                 handle.write(existing)
@@ -1690,12 +1893,19 @@ def run_key_block(block, keys, existing):
         if keys is not None:
             with open(key_file, "w", encoding="ascii") as handle:
                 handle.write(keys)
-        target = os.path.join(work, "state", "target")
         target_bin = os.path.join(work, "target-bin")
         os.makedirs(target_bin)
         write_stub(os.path.join(target_bin, "ssh-keygen"), KEYGEN_STUB)
+        # Iterate over the shadow stubs; write each for this fake /target
+        for name, (pattern, program) in SHADOW_STUBS.items():
+            write_stub(os.path.join(target_bin, name),
+                       SHADOW_STUB.format(bin=bin_dir, target=target, name=name, pattern=pattern, program=program))
         write_stub(os.path.join(bin_dir, "chroot"), f"#!/bin/sh\ntest \"$1\" = '{target}' || exit 125\nshift\nPATH='{target_bin}' exec \"$@\"\n")
-        link_tools(GUARD_TOOLS + ("chmod", "mkdir"), bin_dir)
+        write_stub(os.path.join(bin_dir, "date"), DATE_STUB)
+        # Determine if appending the keys should store only their first line
+        if fail == APPEND:
+            write_stub(os.path.join(bin_dir, "cat"), APPEND_STUB.format(keys=key_file, cat=shutil.which("cat", path="/usr/bin:/bin")))
+        link_tools([tool for tool in GUARD_TOOLS + ("chmod", "mkdir", "mv") if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
         command = block.replace("/target", target).replace(KEY_FILE, key_file)
         code = sandboxed("set -e; " + command, work, {"PATH": bin_dir, "LC_ALL": "C"}, os.path.join(work, "stderr"))
         logged = None
@@ -1704,11 +1914,12 @@ def run_key_block(block, keys, existing):
         if os.path.exists(log):
             with open(log, encoding="utf-8", errors="replace") as handle:
                 logged = handle.read()
-        # Determine if there's no authorized_keys
-        if not os.path.exists(path):
-            return code, None, None, None, logged
+        password = shadow_state(target)
+        # Determine if there's no authorized_keys file
+        if not os.path.isfile(path):
+            return code, None, None, None, logged, password
         with open(path, encoding="ascii", errors="replace") as handle:
-            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged
+            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged, password
 
 
 def logs_keys(logged, keys):
@@ -1760,17 +1971,28 @@ def check_lab_key(preseed, failures):
         failures.extend(f"key: the key block in preseed/late_command {problem}" for problem in problems)
         return
     # Iterate over the cases: (description, the ISO's key file, authorized_keys before and after, should fail)
-    for description, keys, before, after, should_fail in (
-            ("no key", None, None, None, False),
-            ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False),
-            ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False),
-            ("a damaged key", BAD_KEY, None, None, True),
-            ("a good key and a damaged one", GOOD_KEY + BAD_KEY, None, None, True),
-            ("a damaged key with no newline", JUNK, None, None, True),
-            ("a good key and a damaged one with no newline", GOOD_KEY + JUNK, None, None, True),
-            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False),
-            ("an empty key file", "", None, None, False)):
-        code, found, mode, folder_mode, logged = run_key_block(match.group(0), keys, before)
+    # and the command that fails in the installed system, if any; then root's password afterwards, as (locked, expired)
+    for description, keys, before, after, should_fail, fail, password in (
+            ("no key", None, None, None, False, None, EXPIRED),
+            ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False, None, LOCKED),
+            ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False, None, LOCKED),
+            ("a key, and one already there with no newline", GOOD_KEY, OTHER_KEY.rstrip("\n"), OTHER_KEY + GOOD_KEY,
+             False, None, LOCKED),
+            ("a damaged key", BAD_KEY, None, None, True, None, EXPIRED),
+            ("a good key and a damaged one", GOOD_KEY + BAD_KEY, None, None, True, None, EXPIRED),
+            ("a damaged key with no newline", JUNK, None, None, True, None, EXPIRED),
+            ("a good key and a damaged one with no newline", GOOD_KEY + JUNK, None, None, True, None, EXPIRED),
+            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False, None, LOCKED),
+            ("an empty key file", "", None, None, False, None, EXPIRED),
+            ("an authorized_keys that can't be written", GOOD_KEY, FOLDER, None, True, None, EXPIRED),
+            ("a lock that fails", GOOD_KEY, None, GOOD_KEY, True, "usermod", EXPIRED),
+            ("a change of the expiry that fails", GOOD_KEY, None, GOOD_KEY, True, "chage", (True, True)),
+            ("two keys appended as only the first", GOOD_KEY + OTHER_KEY, None, GOOD_KEY, True, APPEND, EXPIRED)):
+
+        code, found, mode, folder_mode, logged, state = run_key_block(match.group(0), keys, before, fail)
+        # Determine if root's password is left in another state; a usable published password is the worst
+        if state != password:
+            failures.append(f"key: with {description}, root's password is {password_words(state)}, expected {password_words(password)}")
         # Determine if the block failed or passed wrongly
         if (code != 0) != should_fail:
             failures.append(f"key: with {description}, the key block in preseed/late_command exits {code}")

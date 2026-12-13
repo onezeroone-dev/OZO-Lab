@@ -2,6 +2,32 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-12 (consultant: handoff; D25, D24 review, second Hyper-V install)
+
+- Agents: consultant, Linny (four jobs), PaulBlart (three reviews), Contesta (two audits), Commela.
+- PaulBlart: D24 no Critical/High/Medium (L1 settle built, L2 accepted pending the human); D25 sound, L1 `-p '!'` and L2 `chage -d -1` built and confirmed closed.
+- Contesta's second run: 220/220 (7 and 5.1), 307 + 314, green with gaps. Killed: A1-A9/D1-D9, A13/D13 variants, D15, G1-G7, G9-G12, A20-A26/D20-D26 (L1/L2), A30-A36/D30-D36 (newline), A37-A39, A70/D70 (`tail -c`), A40-A54/D40-D53 (position), A63/D63; checker mutants K2-K5, K7. Survived: G8 (equivalent), A60/D60, A64, A61/D61, A62/D62 (settle never runs or doesn't wait), K1-A and K6-A (no Alma nested-block case). Driver and logs: `%TEMP%\contesta-ozolab`.
+- Second install on Hyper-V: Debian all pass; AlmaLinux needs `ip=` on the boot line when there's no DHCP (Customize-ISOs fix).
+
+## 2026-12-12 (Linny: Contesta's four test gaps in the Linux checkers)
+
+- Tests only; no installer change, no defect found. Both checkers now track each command's block and branch (`path` in kscheck, `parent`/`branch` in pscheck).
+- Lock and un-expiry exempt from the policy checks only once each, unconditional, directly in the key `if`'s then-branch, after an unconditional `test "$(tail -c ...)" = "$(cat ...)"` (`key_exempt`). New fault `APPEND` (a `cat` that appends only the first key, exits 0): expect a failure with the password still expired. Cases AlmaLinux `key26`-`key31`, Debian `key27`-`key31` (check replaced by `:`, lock/un-expire before it, `ozo.unexpire` mutants in an `if`, behind `&&`/`||`, after `else`).
+- udevadm checked as a parsed command (`udevadm settle --timeout=N`, N > 0, not behind `&&`/`||`), before the listing; the guard is also run with a udevadm that exits 1 and with none. Cases AlmaLinux `g65`-`g68`, Debian `d76`-`d79` (`:`, `#`, `--timeout=0`, `|| exit 1`).
+- `Invoke-LinuxTests.ps1` 307 + 314, exit 0, 27 minutes; static 220/220 on 7 and 5.1, exit 0. Not audited by Contesta. Both `run-tests.sh` headers also corrected from the old `usermod -L`/date wording.
+
+## 2026-12-12 (Linny: PaulBlart's L1 and L2 on D25; the key on its own line)
+
+- L1: the key section/block now locks with `chroot ... usermod -p '!' root` (the published hash is gone) instead of `usermod -L`; L2: un-expires with `chroot ... chage -d -1 root` (empty last change) instead of `chage -d "$(date +%F)"`. Same order. Contesta's note: an `authorized_keys` already there without a final newline gets one before the ISO's keys are appended (AlmaLinux `if`; Debian a `test ... || test ... || echo` list, because `pscheck.py` can't read an `if` nested in the key block).
+- Checkers: new `KEY_LOCK`/`KEY_UNEXPIRE`; the stubs also emulate the old forms (`-L` keeps the hash; a date); the fake shadow counts a kept hash as not locked and only day 0 as expired (an empty field isn't); a `date` stub reads 1970-01-01; a key-section/block `usermod -p '!' root` is exempt from "sets a password". New case per checker (a key already there with no newline). Self-test: AlmaLinux `key23`-`key25`, Debian `key24`-`key26`, each putting back the old form and failing.
+- Nested UEFI guests (WSL Debian, `nest2.sh`, throwaway key), both files as in the working tree but for comment lines: shadow `root:!::0:99999:7:::`, `passwd -S` `L never`, `chage -l` all "never"; `ssh` with no `-t` works (`UsePAM yes`); `usermod -U root` refuses but **exits 0** on both (shadow-utils 4.15.0-13.el10 and 4.17.4-2+deb13u1), field unchanged; `passwd -u root` exits 3; `sudo`, `su`, `runuser`, root cron work; console refuses `password`; `passwd` over SSH sets one (`P`) and the console accepts it (con.py needed a second try after the first session's leftover prompt). AlmaLinux `/etc/shadow` keeps `shadow_t`.
+
+
+- D25 built in both installer files: last in the key section/block, after `authorized_keys` is written, checked (it must end with the ISO's keys) and logged, `chroot ... usermod -L root` then `chroot ... chage -d "$(date +%F)" root`. Early expiry unchanged. `kscheck.py`/`pscheck.py` allow only those two commands after the expiry, only in the key section/block, and run it on a fake shadow file (10 cases AlmaLinux, 12 Debian). New self-test cases: AlmaLinux `key16`-`key22`, Debian `key17`-`key23`; Debian `key15` moved after the new log line.
+- PaulBlart's L1 (D24 review; approved by the human): `udevadm settle --timeout=30 2>/dev/null || :` before both guards list the disks; AlmaLinux `g63`-`g64`, Debian `d74`-`d75`. `udevadm` is in both installers: `/usr/sbin/udevadm` (systemd 257) in Anaconda, `usr/bin/udevadm` in the d-i initrd. D18's pass-through wording now says SCSI LUN 0.
+- Nested UEFI guests in the WSL distro Debian (harness `%TEMP%\ozo-lun`, `nest2.sh`; a throwaway key, never in the repo). With a key, both distros: `ssh` with no `-t` works at once; `passwd -S root` gives `L`, last change today, never expires; `sudo`, `su -c true root`, `su` to nobody, `runuser` and a root cron job all work; the console (serial getty, PAM `login`) refuses `password`; `passwd` over SSH sets a new one (`P`), which the console then accepts. AlmaLinux: `/etc/shadow` keeps `shadow_t` (`restorecon -n` silent). Without a key, both: key login refused (no `authorized_keys`), the VGA console asks for a new password at once, as before. Final keyed installs of both files byte for byte as in the working tree (with the udevadm line) installed and showed `L`; data disks stayed at 0 bytes.
+- Harness note: `ssh -tt passwd` fed from a pipe hangs; `pw.py` answers the prompts through a pty.
+
 ## 2026-12-10 (handoff: first install on Hyper-V)
 
 - Agents: the consultant, Linny, Commela.

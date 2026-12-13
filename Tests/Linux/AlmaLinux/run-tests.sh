@@ -17,7 +17,8 @@
 #        chage is the last command or comes after "set -e" with no "set +e"
 #        at any depth in between; no exit comes before it; and no later
 #        command changes passwords or ageing, touches /etc/shadow or runs
-#        code the checks can't read;
+#        code the checks can't read (but for root's lock and un-expiry in
+#        the key section, below);
 #      - every shell %post with more than one command has "set -e" on from
 #        the start, and never turns it off;
 #      - no script sets, removes or unlocks a password (chpasswd, newusers,
@@ -56,12 +57,24 @@
 #          name; a missing SSH public key when the boot line has
 #          ozo.rootkey=1; and a damaged key. To refuse, it shows a message
 #          with the right reason on console 9 and waits for good, even if
-#          sleep fails;
+#          sleep fails. Before it lists the disks it runs "udevadm settle
+#          --timeout=N" (N above 0, not behind && or ||), and a udevadm
+#          that fails or is missing changes nothing;
+
 #        - no other script that runs before the disks are partitioned;
 #        - a %post --nochroot section that adds the ISO's SSH public key, if
 #          it has one, to root's authorized_keys after root's password is
-#          expired, logs its fingerprint, and fails for a damaged key; and
-#          no public key in the kickstart itself;
+#          expired, logs its fingerprint, and fails for a damaged key;
+#          once the key is written and checked (authorized_keys must end
+#          with the ISO's keys), "chroot /mnt/sysroot usermod -p '!' root"
+#          and then "chroot /mnt/sysroot chage -d -1 root", the only
+#          password commands allowed after the expiry, each once, as plain
+#          statements of the key branch after that check. Run on a fake
+#          shadow file, root's password must end locked and not expired
+#          with a key, and still expired with none, a damaged key, an
+#          authorized_keys that can't be written, an append that stores
+#          only the first key, or a lock that fails; and no public key in
+#          the kickstart itself;
 #        - every script section in bash or sh, so the SSH and update checks
 #          can read it;
 #        - the main %post expiring root's password and writing the sshd

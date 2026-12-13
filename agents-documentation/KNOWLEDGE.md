@@ -14,12 +14,12 @@ Never copy a lab password into these files; the source of truth is the write-up'
 - `ozo-ad-lab-configuration.json` parses with `ConvertFrom-Json`: 43 OUs, 88 groups (87 after the duplicate "IT AD Delegates" was merged on 2026-12-05), 21 users, 40 OU delegations, 24 GPOs, 8 GPO permission sets, 1 contact. **Verified** (2026-12-04). The contact is the fictional "Avery Example" (`+1-206-555-0100`) since 2026-12-05; it was "William Gates" (the human's decision, after Lawra).
 - The build scripts run inside the VMs during Windows setup; testing them for real means rebuilding the lab, which only the human does (lab notes, "Expiry and rebuild"). **Verified** (lab notes).
 
-- **Linux tests (2026-12-09):** `pwsh Tests/Invoke-LinuxTests.ps1` (7 or 5.1)
+- **Linux tests (2026-12-09):** `pwsh -NoProfile -File ./Tests/Invoke-LinuxTests.ps1` (7 or 5.1)
   runs the kickstart and preseed suites in WSL (`AlmaLinux-10`, `Debian`).
   Exit 0 passed, 1 a check failed, 2 couldn't run or ended before its passing
-  `SUMMARY` line. About 20 minutes. Since
+  `SUMMARY` line. About 30 minutes (27 on 2026-12-12). Since
   D22 (2026-12-10): 269 AlmaLinux cases and 285 Debian, of which Contesta ran
-  268 + 284, exit 0 (`g50` and `l17` came after; her audits are in LOG.md). Static: 220 (three came after her run). **Verified**.
+  268 + 284, exit 0 (`g50` and `l17` came after; her audits are in LOG.md). Static: 220 (three came after her run). **Verified**. Since D25 (2026-12-12): 294 + 302, Linny's run, exit 0; not audited yet. After Contesta's D24/D25 gaps were closed (2026-12-12): 307 + 314, Linny's run, exit 0.
   Knowledge: [KNOWLEDGE-ALMALINUX.md](KNOWLEDGE-ALMALINUX.md),
   [KNOWLEDGE-DEBIAN.md](KNOWLEDGE-DEBIAN.md).
 

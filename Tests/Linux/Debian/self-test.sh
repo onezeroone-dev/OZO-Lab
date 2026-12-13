@@ -25,7 +25,9 @@
 #              (r01-r05), renamed copies of the lab file (r06-r08) and the
 #              host name (r09-r13)
 #   w01-w44    the password expiry and other ways to set a password
-#   d01-d73    the target disk and the guard (d63-d73: the disk at SCSI LUN 0,
+#   d01-d79    the target disk and the guard (d74-d79: udevadm settle before
+#              the disks are listed, as a command with a timeout, whose
+#              failure is ignored; d63-d73: the disk at SCSI LUN 0,
 #              whatever its name; d22-d25: ways to reach the real /sys,
 #              refused; d26-d32: Hyper-V virtual machines only; d33-d35: the
 #              message when it refuses an install; d36-d39: a missing SSH
@@ -35,8 +37,13 @@
 #              d46-d50, d53-d54: the answers a refusal takes back;
 #              d55-d56: no preseed/early_command; d57-d60: the reason shown;
 #              d61-d62: the SMBIOS strings matched exactly)
-#   key01-key16  the late_command block that adds the ISO's SSH public key and
-#              logs its fingerprint
+#   key01-key31  the late_command block that adds the ISO's SSH public key and
+#              logs its fingerprint; with it, root's password locked and not
+#              expired (key17-key25), no key joined to a line (key26), and
+#              the check that authorized_keys ends with the keys, with the
+#              lock and un-expiry only after it, once each, unconditional
+#              (key27-key31)
+
 #   l01-l17    a guided_size smaller than the logical volumes, one the checks
 #              can't read, or one that fills the volume group, so the last
 #              volume outgrows its maximum; and a recipe or guided_size too
@@ -609,6 +616,27 @@ expect 1 "disk: the guard in partman/early_command must stop, and say why, if de
 new_case d73-guard-many-reason "$LAB"
 sub "More than one disk is a first disk (SCSI LUN 0)." "Something else."
 expect 1 "must show the reason 'More than one disk is a first disk (SCSI LUN 0).' for two first disks, but shows no known reason"
+new_case d74-guard-no-settle "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" ""
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d75-guard-settle-late "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" ""
+sub "|| size=0; \\\n" "|| size=0; \\\n    udevadm settle --timeout=30 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+# udevadm settle as a command, not text (Contesta's audit of D24), and its failure or absence ignored
+new_case d76-guard-settle-behind-colon "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    : udevadm settle --timeout=30 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d77-guard-settle-commented "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    # udevadm settle --timeout=30 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d78-guard-settle-no-wait "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=0 2>/dev/null || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case d79-guard-settle-failure-stops "$LAB"
+sub "    udevadm settle --timeout=30 2>/dev/null || :; \\\n" "    udevadm settle --timeout=30 2>/dev/null || exit 1; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command must ignore a udevadm that fails and let a good machine through quietly to /dev/sda, but exits 1" "must ignore no udevadm and let a good machine through quietly to /dev/sda, but exits 1"
+
 }
 new_case d05-guard-threshold "$LAB"
 sub "-ge 75497472" "-ge 7549747"
@@ -777,11 +805,62 @@ new_case key14-ssh-keygen-other-chroot "$LAB"
 sub "chroot /target ssh-keygen" "chroot /mnt ssh-keygen"
 expect 1 "key: with two keys, the key block in preseed/late_command exits 125"
 new_case key15-log-not-kept "$LAB"
-sub "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n" "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n        : > /target/root/ozo-root-key.log; \\\n"
+sub "log in with the key\" >> /target/root/ozo-root-key.log; \\\n" "log in with the key\" >> /target/root/ozo-root-key.log; \\\n        : > /target/root/ozo-root-key.log; \\\n"
 expect 1 "key: with two keys, /target/root/ozo-root-key.log holds '', expected each key's fingerprint"
 new_case key16-log-elsewhere "$LAB"
 sub "this ISO has no SSH public key' > /target/root/ozo-root-key.log" "this ISO has no SSH public key' > /target/root/ozo.log"
 expect 1 "key: with no key, /target/root/ozo-root-key.log holds None, expected each key's fingerprint, or 'none' for no key"
+# With the key, root's password locked and not expired; without it, or after a failure, still expired
+new_case key17-unexpire-without-lock "$LAB"
+sub "        chroot /target usermod -p '!' root; \\\n" ""
+expect 1 "key: with two keys, root's password is not locked and not expired, expected locked and not expired"
+new_case key18-lock-without-unexpire "$LAB"
+sub "        chroot /target chage -d -1 root; \\\n" ""
+expect 1 "key: with two keys, root's password is locked and expired, expected locked and not expired"
+new_case key19-unexpire-before-lock "$LAB"
+sub "        chroot /target usermod -p '!' root; \\\n        chroot /target chage -d -1 root; \\\n" "        chroot /target chage -d -1 root; \\\n        chroot /target usermod -p '!' root; \\\n"
+expect 1 "key: with a lock that fails, root's password is not locked and not expired, expected not locked and expired"
+new_case key20-lock-before-key-written "$LAB"
+sub "        mkdir -p /target/root/.ssh; \\\n" "        chroot /target usermod -p '!' root; \\\n        mkdir -p /target/root/.ssh; \\\n"
+expect 1 "key: with an authorized_keys that can't be written, root's password is locked and expired, expected not locked and expired"
+new_case key21-lock-without-key "$LAB"
+sub "        echo 'ozo-root-key: none" "        chroot /target usermod -p '!' root; \\\n        chroot /target chage -d -1 root; \\\n        echo 'ozo-root-key: none"
+expect 1 "key: with no key, root's password is locked and not expired, expected not locked and expired"
+new_case key22-other-ageing-in-key-block "$LAB"
+sub "        chroot /target usermod -p '!' root; \\\n" "        chroot /target usermod -p '!' root; \\\n        chroot /target chage -M 5 root; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: policy: 'chroot /target chage -M 5 root' runs after 'in-target chage -d 0 root'"
+new_case key23-lock-outside-key-block "$LAB"
+sub "    in-target dkms status; \\\n" "    in-target dkms status; \\\n    chroot /target usermod -L root; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: policy: 'chroot /target usermod -L root' runs after 'in-target chage -d 0 root'"
+# The lock removes the hash (usermod -L keeps it, for an unlock to bring back), the un-expiry empties
+# the last change (a date depends on the installer's clock, here 1970-01-01), and a key joins no line
+new_case key24-lock-keeps-hash "$LAB"
+sub "        chroot /target usermod -p '!' root; \\\n" "        chroot /target usermod -L root; \\\n"
+expect 1 "key: with two keys, root's password is not locked and not expired, expected locked and not expired" "policy: 'chroot /target usermod -L root' runs after 'in-target chage -d 0 root'"
+new_case key25-unexpire-by-date "$LAB"
+sub "        chroot /target chage -d -1 root; \\\n" "        chroot /target chage -d \"\$(date +%F)\" root; \\\n"
+expect 1 "key: with two keys, root's password is locked and expired, expected locked and not expired" "runs after 'in-target chage -d 0 root'"
+new_case key26-key-joins-last-line "$LAB"
+sub "        test ! -s /target/root/.ssh/authorized_keys || test -z \"\$(tail -c 1 /target/root/.ssh/authorized_keys)\" || echo >> /target/root/.ssh/authorized_keys; \\\n" ""
+expect 1 "key: with a key, and one already there with no newline, root's authorized_keys is"
+# The check that authorized_keys ends with the ISO's keys, and the lock and un-expiry only after it, once each,
+# as plain statements of the key block's then-part (Contesta's audit of D25)
+new_case key27-key-check-replaced "$LAB"
+sub '        test "$(tail -c "$(wc -c < /ozo-root-keys.cfg)" /target/root/.ssh/authorized_keys)" = "$(cat /ozo-root-keys.cfg)"; \\n' '        :; \\n'
+expect 1 "key: with two keys appended as only the first, root's password is locked and not expired, expected not locked and expired" "policy: 'chroot /target chage -d -1 root' runs after 'in-target chage -d 0 root'"
+new_case key28-lock-before-key-check "$LAB"
+sub "        chroot /target usermod -p '!' root; \\\n        chroot /target chage -d -1 root; \\\n" ""
+sub "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n" "        chmod 0600 /target/root/.ssh/authorized_keys; \\\n        chroot /target usermod -p '!' root; \\\n        chroot /target chage -d -1 root; \\\n"
+expect 1 "key: with two keys appended as only the first, root's password is locked and not expired, expected not locked and expired" "policy: 'chroot /target chage -d -1 root' runs after 'in-target chage -d 0 root'"
+new_case key29-unexpire-in-else "$LAB"
+sub "        echo 'ozo-root-key: none" "        grep -qw ozo.unexpire /proc/cmdline && chroot /target chage -d -1 root; \\\n        echo 'ozo-root-key: none"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: policy: 'chroot /target chage -d -1 root' runs after 'in-target chage -d 0 root'"
+new_case key30-unexpire-behind-or "$LAB"
+sub "        chroot /target chage -d -1 root; \\\n" "        grep -qw ozo.unexpire /proc/cmdline || chroot /target chage -d -1 root; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: policy: 'chroot /target chage -d -1 root' runs after 'in-target chage -d 0 root'"
+new_case key31-unexpire-in-nested-if "$LAB"
+sub "        chroot /target chage -d -1 root; \\\n" "        if grep -qw ozo.unexpire /proc/cmdline; then chroot /target chage -d -1 root; fi; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: policy: 'chroot /target chage -d -1 root' runs after 'in-target chage -d 0 root'"
 new_case d42-guard-wait-ends-with-sleep "$LAB"
 sub "while :; do sleep 3600 || tail -f /dev/null; done; \\\n" "while sleep 3600; do :; done; \\\n        exit 1; \\\n"
 expect 1 "disk: the guard in partman/early_command doesn't keep waiting, quietly, when sleep and debconf-set fail (exit 1)"

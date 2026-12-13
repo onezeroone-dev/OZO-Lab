@@ -148,19 +148,21 @@ The install can't tell one Hyper-V VM from another, so attach each ISO only to t
 If you suspect that someone has broken into a Linux VM, delete the VM **and all its disks**. Reinstalling isn't enough, because it keeps the data disks.
 
 ### First login
-The `root` account has the published password `password`. It expires during the install, so you must choose a new one the first time you log in. SSH (Secure Shell) accepts `root` by key only, never by password. How you log in first depends on the ISO:
+The `root` account has the published password `password`. SSH (Secure Shell) accepts `root` by key only, never by password. How you log in first depends on the ISO:
 
-- **The ISO was built with your SSH public key** (`ozo-lab-customize-isos -PublicKeyPath`). Connect with `ssh -t`; the `-t` gives you the terminal that the password change needs. It asks for a new password, but not the old one, and then disconnects. Log in again to use the VM.
+- **The ISO was built with your SSH public key** (`ozo-lab-customize-isos -PublicKeyPath`). The install adds your key and locks root's password, so nobody can use the published one. Connect with SSH straight away; nothing asks for a password.
 
   ```powershell
   # The AlmaLinux VM
-  ssh -t root@172.16.1.3
+  ssh root@172.16.1.3
 
   # The Debian VM
-  ssh -t root@172.16.1.4
+  ssh root@172.16.1.4
   ```
 
-- **The ISO was built without a key.** Log in at the VM's console in Hyper-V and change the password. Then, still at the console, add your public key to `/root/.ssh/authorized_keys`.
+  The VM's console in Hyper-V refuses every password while it's locked. To use the console too, run `passwd` over SSH and choose a password.
+
+- **The ISO was built without a key.** The password expires during the install, so you must choose a new one the first time you log in. Log in at the VM's console in Hyper-V and change the password. Then, still at the console, add your public key to `/root/.ssh/authorized_keys`.
 
 Don't hand out an ISO built with your key, because the key controls every VM installed from it. [Add an SSH key to the Linux ISOs](https://github.com/onezeroone-dev/OZO-Lab-Customize-ISOs#add-an-ssh-key-to-the-linux-isos) says more.
 
@@ -263,7 +265,7 @@ Then, from the repository root, run:
 pwsh -NoProfile -File .\Tests\Invoke-LinuxTests.ps1
 ```
 
-In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. A run of both takes about 20 minutes. The script exits with one of these codes:
+In Windows PowerShell 5.1, use `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tests\Invoke-LinuxTests.ps1`. To run only one suite, add `-Suite AlmaLinux` or `-Suite Debian`. A run of both takes about 30 minutes (27 on 2026-12-12). The script exits with one of these codes:
 
 |Exit code|Meaning|
 |---------|-------|

@@ -1,7 +1,7 @@
 # Lock root's password when the ISO's key is installed
 
-Approved by the human, 2026-12-10. For Linny; not started. The design is
-**Inferred**, untested.
+Approved by the human, 2026-12-10. Built by Linny, 2026-12-12 (D25); proved in nested guests. The design was
+**Inferred** before the build.
 
 - Keep the early expiry as the first step after `set -e`: the safe default
   (PaulBlart's F4).

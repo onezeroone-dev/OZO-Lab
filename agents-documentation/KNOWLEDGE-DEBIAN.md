@@ -52,7 +52,8 @@ preseed's addresses were changed.
   run of the same guest, `sda` was the 40 GiB one. It does happen on
   Hyper-V (2026-12-10); since D24 the disk's name doesn't matter.
 - **With a key:** `/root/.ssh` 0700, `authorized_keys` 0600, one fingerprint in
-  `/root/ozo-root-key.log`, `ssh -t` behaves as on AlmaLinux, and
+  `/root/ozo-root-key.log` (since D25, plus a line saying root's password is
+  locked; `ssh` works with no `-t`, the console refuses every password), and
   `ozo.rootkey=1` isn't on the installed system's boot line. **Verified**.
 - **A good key and a damaged one:** stops at "Failed to run preseeded command",
   which shows the whole `late_command` and doesn't name the key. Pressing

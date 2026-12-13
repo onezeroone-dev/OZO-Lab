@@ -24,6 +24,7 @@ a script the tokenizer can't follow is reported, not skipped.
 Run it with "python3 -I" so nothing is imported from the current directory.
 """
 
+import datetime
 import functools
 import os
 import re
@@ -136,6 +137,59 @@ done < "$2"
 test "$found" -eq 1 || exit 255
 """
 
+# The only password commands allowed after root's expiry, and only in the key section once the ISO's
+# key is written: lock root's password by replacing its hash with "!" (usermod -L would keep the
+# published hash behind the "!", for an unlock to bring back), then lift the expiry by emptying
+# the last change (a date would depend on the installer's clock). check_lab_key runs them on a
+# fake shadow file, to prove the order and that every other case leaves the password expired.
+KEY_LOCK = ["chroot", "/mnt/sysroot", "usermod", "-p", "!", "root"]
+KEY_UNEXPIRE = ["chroot", "/mnt/sysroot", "chage", "-d", "-1", "root"]
+
+# Root's line in the fake shadow file: a password, expired (last changed on day 0), never too old
+SHADOW_ROOT = "root:$6$salt$hash:0:0:99999:7:::\n"
+
+# The chroot stub, for the fake installed system at {root}: it runs only "usermod -p ! root",
+# "chage -d -1 root", and the older "usermod -L root" (which keeps the hash behind a "!") and
+# "chage -d <date> root", on {root}/etc/shadow, and fails as told by a file named after the command
+CHROOT_STUB = """#!/bin/sh
+test "$1" = '{root}' || exit 125
+shadow='{root}/etc/shadow'
+shift
+test ! -e "{root}/../fail-$1" || exit 1
+case "$#:$*" in
+    "3:usermod -L root") program='$1 == "root" && $2 !~ /^!/ {{ $2 = "!" $2 }} 1' ;;
+    "4:usermod -p ! root") program='$1 == "root" {{ $2 = "!" }} 1' ;;
+    "4:chage -d -1 root") program='$1 == "root" {{ $3 = "" }} 1' ;;
+    "4:chage -d "*" root") program='$1 == "root" {{ $3 = value }} 1' ;;
+    *) echo "chroot stub: unexpected command: $*" >&2; exit 125 ;;
+esac
+awk -F: -v OFS=: -v value="$3" "$program" "$shadow" > "$shadow.new" && mv "$shadow.new" "$shadow"
+"""
+
+# The date stub: the installer's clock at its worst, never set, so "date +%F" gives 1970-01-01 (day 0)
+DATE_STUB = """#!/bin/sh
+test "$*" = '+%F' || exit 125
+echo 1970-01-01
+"""
+
+# Root's password after the key section, as (locked, expired): with the ISO's key, locked and not
+# expired; with none, or after a failure, as %post left it; and FOLDER, for an authorized_keys that
+# is a folder and so can't be written
+LOCKED = (True, False)
+EXPIRED = (False, True)
+FOLDER = object()
+# A fault for the key section: appending the ISO's key file stores only its first line, and exits 0.
+# Only a cat whose output isn't a pipe (so not "$(cat ...)") and that reads only that file does it
+APPEND = "append"
+APPEND_STUB = """#!/bin/sh
+if test "$#" -eq 1 && test "$1" = '{keys}' && test ! -p /dev/stdout; then
+    head -n 1 "$1"
+    exit 0
+fi
+exec '{cat}' "$@"
+"""
+
+
 # A real SSH public key, as text
 PUBLIC_KEY = re.compile(r"(ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9-]+|sk-[a-z0-9@.-]+)\s+AAAA")
 
@@ -183,6 +237,9 @@ class Command:
         self.after = "end"
         self.depth = depth
         self.negated = False
+        # The blocks it's in, outermost first, as (opener, serial number, branch): "cond" for an if's
+        # or loop's condition, then "then", "else", "elif", "elif-then" or "do"; "body" for the rest
+        self.path = ()
 
     def text(self):
         """Return the command's words and redirections as one string, for messages."""
@@ -595,10 +652,18 @@ def split(tokens):
     # Control variables
     commands = []
     stack = []
+    branches = []
     current = None
     before = "start"
     state = None
     index = 0
+
+    opened = [0]
+
+    # open_block function; record the block a word opens, with a serial number, for each command's path
+    def open_block(opener, branch):
+        opened[0] += 1
+        branches.append([opener, opened[0], branch])
 
     # finish function; close the current command
     def finish(after):
@@ -606,6 +671,7 @@ def split(tokens):
         # Determine if there is a command to close
         if current is not None and (current.words or current.redirs):
             current.after = after
+            current.path = tuple(tuple(block) for block in branches)
             commands.append(current)
         current = None
 
@@ -626,6 +692,7 @@ def split(tokens):
             # Determine if the case ends here
             if kind == "word" and value == "esac":
                 stack.pop()
+                branches.pop()
                 state = None
                 before = "esac"
             # ElseIf determine if the pattern ends here
@@ -673,6 +740,7 @@ def split(tokens):
                     continue
                 raise ShellError("unexpected '(' after '%s'" % current.words[0])
             stack.append("(")
+            open_block("(", "body")
             current = None
             before = "("
             index += 1
@@ -685,6 +753,7 @@ def split(tokens):
                 # Nothing to close; stop
                 raise ShellError("unbalanced ')'")
             stack.pop()
+            branches.pop()
             before = ")"
             index += 1
             continue
@@ -694,6 +763,7 @@ def split(tokens):
             # Determine if the word opens a compound command
             if value in ("if", "while", "until", "{"):
                 stack.append(value)
+                open_block(value, "body" if value == "{" else "cond")
                 current = None
                 before = value
                 index += 1
@@ -701,12 +771,16 @@ def split(tokens):
             # Determine if the word opens a for, select or case command, whose header comes next
             if value in ("for", "select", "case"):
                 stack.append("case" if value == "case" else "for")
+                open_block(stack[-1], "body")
                 state = "case" if value == "case" else "for"
                 current = None
                 index += 1
                 continue
             # Determine if the word continues a compound command
             if value in ("then", "do", "else", "elif"):
+                # Determine if a block is open; "then" after "elif" starts that elif's branch, not the if's
+                if branches:
+                    branches[-1][2] = "elif-then" if value == "then" and branches[-1][2] == "elif" else value
                 current = None
                 before = value
                 index += 1
@@ -718,6 +792,7 @@ def split(tokens):
                     # Unbalanced; stop
                     raise ShellError("'%s' doesn't close an open block" % value)
                 stack.pop()
+                branches.pop()
                 current = None
                 before = value
                 index += 1
@@ -863,6 +938,50 @@ def password_setter(words):
     return None
 
 
+def is_key_section(script):
+    """Return True if the script is a %post --nochroot that reads the ISO's key file."""
+    return script.type == KS_SCRIPT_POST and not script.inChroot and KEY_FILE in script_text(script)
+
+
+def is_key_check(words):
+    """Return True for the test that authorized_keys now ends with the ISO's keys: test "$(tail -c ... authorized_keys)" = "$(cat ...)"."""
+    return (len(words) == 4 and words[0] == "test" and words[2] == "=" and "tail -c" in words[1]
+            and "authorized_keys" in words[1] and words[3].startswith("$(cat "))
+
+
+def key_exempt(commands):
+    """Return the ids of a key section's lock and un-expiry, if each is where its failure can't leave the published password in use.
+
+    Each must appear exactly once in the section, unconditionally (not
+    negated, not joined with &&, || or |), as a statement of the then-branch
+    of the section's first top-level "if test -s ...", after an equally
+    plain test that authorized_keys ends with the ISO's keys. Anywhere else
+    it gets no exemption, so the policy checks fail it.
+    """
+    # Control variable
+    exempt = set()
+    conditions = [c for c in commands if len(c.path) == 1 and c.path[0][0] == "if" and c.path[0][2] == "cond"
+                  and c.words[:2] == ["test", "-s"]]
+    # Determine if there's no key "if"
+    if not conditions:
+        return exempt
+    branch = ((conditions[0].path[0][0], conditions[0].path[0][1], "then"),)
+
+    # plain function; return whether a command is an unconditional statement of the key branch
+    def plain(command):
+        return (command.path == branch and not command.negated and command.before in PLAIN + ("then",)
+                and command.after in PLAIN)
+
+    checks = [n for n, c in enumerate(commands) if plain(c) and is_key_check(c.words)]
+    # Iterate over the lock and the un-expiry; exempt each that is alone, plain and after the check
+    for words in (KEY_LOCK, KEY_UNEXPIRE):
+        found = [n for n, c in enumerate(commands) if c.words == words]
+        # Determine if it appears once, plainly, after the check
+        if len(found) == 1 and checks and found[0] > checks[0] and plain(commands[found[0]]):
+            exempt.add(id(commands[found[0]]))
+    return exempt
+
+
 def later_problems(name, commands, scripts):
     """Return the problems with commands that run after the chage of an account.
 
@@ -877,6 +996,10 @@ def later_problems(name, commands, scripts):
         if script_commands is None:
             found.append("policy: %s runs after 'chage -d 0 %s' and can't be checked (%s)"
                          % (describe(script), name, error or "not a shell script"))
+        # ElseIf determine if it's root's key section; its lock and un-expiry are allowed where key_exempt finds them, and check_lab_key runs them
+        elif name == "root" and is_key_section(script):
+            exempt = key_exempt(script_commands)
+            commands = commands + [c for c in script_commands if id(c) not in exempt]
         else:
             commands = commands + script_commands
     # Iterate over the later commands; anything that could undo the expiry fails
@@ -1801,7 +1924,7 @@ def write_wait_stubs(bin_dir, state, sleep_fails):
                    "{ %s; }\nexit 0\n" % (state, state, WAIT_ROUNDS, held))
 
 
-def run_guard(guard, machine, sleep_fails=False):
+def run_guard(guard, machine, sleep_fails=False, udevadm=0):
     """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; its DISK_FILE, or None).
 
     machine is a dictionary: disks (each one's SCSI address, name and size
@@ -1817,6 +1940,7 @@ def run_guard(guard, machine, sleep_fails=False):
     IPC and UTS namespaces. Commands the shell reports as not found are
     returned even if the guard hides their exit 127. The sleep stub, or with
     sleep_fails the tail stub, kills a guard that waits (see write_wait_stubs).
+    udevadm is the exit code of the udevadm stub, or None for no udevadm.
     """
     with tempfile.TemporaryDirectory() as work:
         fakes = {"sys/class/dmi/id/sys_vendor": machine["vendor"],
@@ -1851,6 +1975,9 @@ def run_guard(guard, machine, sleep_fails=False):
         write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
+        # Determine if there's a udevadm; stub it, as there are no devices to wait for
+        if udevadm is not None:
+            write_stub(os.path.join(bin_dir, "udevadm"), "#!/bin/sh\nexit %d\n" % udevadm)
         write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
         link_tools([tool for tool in GUARD_TOOLS if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
         command = guard
@@ -1888,6 +2015,14 @@ def layout_mib(handler):
 def machine_disks(disks, minimum):
     """Return a DISK_CASES entry's disks with their sizes in sectors (0 and -1 are the minimum and one less)."""
     return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
+
+
+def is_settle(command):
+    """Return True for a command that runs "udevadm settle --timeout=N", N > 0, unless an && or || before it can skip it."""
+    words = command.words
+    timeouts = [w[len("--timeout="):] for w in words[2:] if w.startswith("--timeout=")]
+    return (words[:2] == ["udevadm", "settle"] and command.before in PLAIN + ("then", "else", "do")
+            and len(timeouts) == 1 and timeouts[0].isdigit() and int(timeouts[0]) > 0)
 
 
 def check_lab_guard(version, path, lines, scripts, pins, failures):
@@ -1936,6 +2071,14 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
                         "shell the checks run it with" % describe(script))
         return
     guard = script_text(script)
+    commands = guards[0][1] or []
+    listing = [n for n, c in enumerate(commands) if c.mentions(r"/sys/bus/scsi/devices/")]
+    settles = [n for n, c in enumerate(commands) if is_settle(c)]
+    # Determine if the guard lists the disks before udev has set up those found so far (PaulBlart's L1)
+    if not settles or not listing or settles[0] > listing[0]:
+        failures.append("lab: the disk guard must run 'udevadm settle' before it lists the disks, with a --timeout= "
+                        "above 0 and no && or || before it, or a second disk at LUN 0 detected late could be chosen "
+                        "instead of refused")
     problems = guard_command_problems(guard)
     # Determine if the guard runs commands by path, or ones worked out at run time
     if problems:
@@ -2035,8 +2178,20 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
         # Determine if it showed something without stopping
         if not should_stop and shown:
             failures.append("lab: the disk guard shows a message for %s, which it lets through" % description)
+    # Iterate over a udevadm that fails and none at all (D24): the guard must behave as before
+    for description, udevadm in (("a udevadm that fails", 1), ("no udevadm", None)):
+        code, waited, shown, missing, chosen = run_guard(guard, good, udevadm=udevadm)
+        found = []
+        # Determine if the guard didn't let a good machine through quietly, or used another missing command
+        if code != 0 or waited or shown or [name for name in missing if name != "udevadm"]:
+            failures.append("lab: the disk guard must ignore %s and let a good machine through quietly, but exits %s%s"
+                            % (description, code, " and shows a message" if shown else ""))
+        else:
+            check_lab_disk(parse(version, path, chosen or ""), "sda", found)
+        failures.extend("%s (for %s)" % (failure, description) for failure in found)
     # Run the guard once more, on a machine it refuses, with a sleep that fails
     code, waited = run_guard(guard, dict(good, disks=[]), sleep_fails=True)[:2]
+
     # Determine if the guard stopped waiting, or went round its loop without stopping
     if not waited:
         failures.append("lab: the disk guard doesn't keep waiting, quietly, when sleep fails (exit %s); use "
@@ -2050,22 +2205,69 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
                         "even if the wait ends")
 
 
-def run_key_section(text, keys, existing):
-    """Run the key section on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its output).
+def shadow_state(sysroot):
+    """Return (locked, expired) for root in a fake installed system's shadow file; expired if it can't tell.
+
+    Locked: the password field holds only "!" or "*", no hash; a hash kept
+    behind a "!" (usermod -L) counts as not locked, because an unlock brings
+    the published password back. Expired, as pam_unix sees it with no
+    maximum age: the last change is day 0. An empty last change is not
+    expired. A date is turned into its day; the date stub's clock reads
+    1970-01-01, as an installer's unset clock would. Anything unreadable
+    counts as expired and unlocked, the published password in use.
+    """
+    try:
+        with open(os.path.join(sysroot, "etc", "shadow"), encoding="ascii") as handle:
+            fields = [line.split(":") for line in handle.read().splitlines() if line.startswith("root:")][0]
+        locked = re.match(r"^[!*]+$", fields[1]) is not None
+        changed = fields[2]
+        # Determine if the last change is empty, which never expires
+        if changed == "":
+            return locked, False
+        # Determine if the last change is a date, as "chage -d YYYY-MM-DD" takes it, or a day number
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", changed):
+            changed = (datetime.date.fromisoformat(changed) - datetime.date(1970, 1, 1)).days
+        return locked, int(changed) == 0
+    except (OSError, IndexError, ValueError):
+        return False, True
+
+
+def password_words(state):
+    """Return a (locked, expired) state in words, for messages."""
+    return "%s and %s" % ("locked" if state[0] else "not locked", "expired" if state[1] else "not expired")
+
+
+def run_key_section(text, keys, existing, fail=None):
+    """Run the key section on a fake installed system; return (exit code, authorized_keys or None, its mode, the folder's mode, its output, (locked, expired)).
 
     keys is the ISO's key file and existing is root's authorized_keys
-    before the section runs; None for none. The output is what Anaconda would
-    put in the section's log. Sandboxed as in run_guard.
+    before the section runs; None for none, or FOLDER to make it a folder,
+    which can't be written. fail names a command that fails in the
+    installed system (usermod or chage), or is APPEND for a cat that
+    appends only the first line of the ISO's key file and exits 0 (so only
+    the check that authorized_keys ends with the keys can stop the
+    section). Root's password starts expired, as %post leaves it. The output is what Anaconda would put in the section's
+    log. Sandboxed as in run_guard.
     """
     with tempfile.TemporaryDirectory() as work:
         bin_dir = os.path.join(work, "bin")
-        root = os.path.join(work, "state", "sysroot", "root")
+        sysroot = os.path.join(work, "state", "sysroot")
+        root = os.path.join(sysroot, "root")
         folder = os.path.join(root, ".ssh")
         path = os.path.join(folder, "authorized_keys")
         os.makedirs(bin_dir)
         os.makedirs(root)
-        # Determine if root already has an authorized_keys
-        if existing is not None:
+        os.makedirs(os.path.join(sysroot, "etc"))
+        with open(os.path.join(sysroot, "etc", "shadow"), "w", encoding="ascii") as handle:
+            handle.write(SHADOW_ROOT)
+        # Determine if a command in the installed system should fail
+        if fail:
+            open(os.path.join(work, "state", "fail-" + fail), "w", encoding="ascii").close()
+        # Determine if root's authorized_keys should be a folder, which can't be written
+        if existing is FOLDER:
+            os.makedirs(path)
+        # ElseIf determine if root already has an authorized_keys
+        elif existing is not None:
             os.makedirs(folder, 0o755)
             with open(path, "w", encoding="ascii") as handle:
                 handle.write(existing)
@@ -2075,18 +2277,25 @@ def run_key_section(text, keys, existing):
             with open(key_file, "w", encoding="ascii") as handle:
                 handle.write(keys)
         write_stub(os.path.join(bin_dir, "ssh-keygen"), KEYGEN_STUB)
-        link_tools(GUARD_TOOLS + ("chmod", "install", "mkdir"), bin_dir)
-        command = text.replace("/mnt/sysroot", os.path.join(work, "state", "sysroot")).replace(KEY_FILE, key_file)
+        write_stub(os.path.join(bin_dir, "chroot"), CHROOT_STUB.format(root=sysroot))
+        write_stub(os.path.join(bin_dir, "date"), DATE_STUB)
+        # Determine if appending the keys should store only their first line
+        if fail == APPEND:
+            write_stub(os.path.join(bin_dir, "cat"), APPEND_STUB.format(keys=key_file, cat=shutil.which("cat", path="/usr/bin:/bin")))
+        link_tools([tool for tool in GUARD_TOOLS + ("chmod", "install", "mkdir", "mv")
+                    if not os.path.exists(os.path.join(bin_dir, tool))], bin_dir)
+        command = text.replace("/mnt/sysroot", sysroot).replace(KEY_FILE, key_file)
         output = os.path.join(work, "state", "output")
         code = sandboxed("exec > '%s'\n%s" % (output, command), "/bin/bash", work, {"PATH": bin_dir, "LC_ALL": "C"},
                          os.path.join(work, "stderr"))
         with open(output, encoding="utf-8", errors="replace") as handle:
             logged = handle.read()
-        # Determine if there's no authorized_keys
-        if not os.path.exists(path):
-            return code, None, None, None, logged
+        password = shadow_state(sysroot)
+        # Determine if there's no authorized_keys file
+        if not os.path.isfile(path):
+            return code, None, None, None, logged, password
         with open(path, encoding="ascii", errors="replace") as handle:
-            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged
+            return code, handle.read(), os.stat(path).st_mode & 0o777, os.stat(folder).st_mode & 0o777, logged, password
 
 
 def logs_keys(logged, keys):
@@ -2154,15 +2363,27 @@ def check_lab_key(scripts, path, failures):
         failures.extend("key: %s %s" % (describe(script), problem) for problem in problems)
         return
     # Iterate over the cases: (description, the ISO's key file, authorized_keys before and after, should fail)
-    for description, keys, before, after, should_fail in (
-            ("no key", None, None, None, False),
-            ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False),
-            ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False),
-            ("a damaged key", BAD_KEY, None, None, True),
-            ("a damaged key with no newline", JUNK, None, None, True),
-            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False),
-            ("an empty key file", "", None, None, False)):
-        code, found, mode, folder_mode, logged = run_key_section(text, keys, before)
+    # and the command that fails in the installed system, if any; then root's password afterwards, as (locked, expired)
+    for description, keys, before, after, should_fail, fail, password in (
+            ("no key", None, None, None, False, None, EXPIRED),
+            ("two keys", GOOD_KEY + OTHER_KEY, None, GOOD_KEY + OTHER_KEY, False, None, LOCKED),
+            ("a key, and one already there", GOOD_KEY, OTHER_KEY, OTHER_KEY + GOOD_KEY, False, None, LOCKED),
+            ("a key, and one already there with no newline", GOOD_KEY, OTHER_KEY.rstrip("\n"), OTHER_KEY + GOOD_KEY,
+             False, None, LOCKED),
+            ("a damaged key", BAD_KEY, None, None, True, None, EXPIRED),
+            ("a damaged key with no newline", JUNK, None, None, True, None, EXPIRED),
+            ("a good key with no newline", GOOD_KEY.rstrip("\n"), None, GOOD_KEY.rstrip("\n"), False, None, LOCKED),
+            ("an empty key file", "", None, None, False, None, EXPIRED),
+            ("an authorized_keys that can't be written", GOOD_KEY, FOLDER, None, True, None, EXPIRED),
+            ("a lock that fails", GOOD_KEY, None, GOOD_KEY, True, "usermod", EXPIRED),
+            ("a change of the expiry that fails", GOOD_KEY, None, GOOD_KEY, True, "chage", (True, True)),
+            ("two keys appended as only the first", GOOD_KEY + OTHER_KEY, None, GOOD_KEY, True, APPEND, EXPIRED)):
+
+        code, found, mode, folder_mode, logged, state = run_key_section(text, keys, before, fail)
+        # Determine if root's password is left in another state; a usable published password is the worst
+        if state != password:
+            failures.append("key: with %s, root's password is %s, expected %s"
+                            % (description, password_words(state), password_words(password)))
         # Determine if the section failed or passed wrongly
         if (code != 0) != should_fail:
             failures.append("key: with %s, %s exits %s" % (description, describe(script), code))
@@ -2238,9 +2459,12 @@ def cmd_lint(version, path):
     # Iterate over the accounts; fail any whose expiry is missing or could fail unnoticed
     for name in accounts:
         failures.extend(chage_problems(name, posts))
+    # The key section's lock replaces root's hash with "!", which sets no password; check_lab_key runs it
+    key_locks = {i for s, commands, _e in scripts if is_key_section(s) and commands
+                 for i in key_exempt(commands) if [c for c in commands if id(c) == i and c.words == KEY_LOCK]}
     # Iterate over the commands; fail any that sets, removes or unlocks a password
     for command in all_commands:
-        label = password_setter(effective(command.words))
+        label = None if id(command) in key_locks else password_setter(effective(command.words))
         if label:
             failures.append("policy: a script sets a password with '%s'; use the user or rootpw "
                             "command and 'chage -d 0' instead" % label)

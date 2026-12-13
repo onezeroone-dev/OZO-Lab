@@ -38,7 +38,8 @@
 #        before it; no command after it has a word naming a password or
 #        ageing command (passwd, chage, chpasswd, chgpasswd, usermod,
 #        useradd, newusers and the like), even through xargs, timeout or
-#        runuser; no command sets, removes or unlocks a password (chpasswd,
+#        runuser, but for root's lock and un-expiry in the key block (below);
+#        no command sets, removes or unlocks a password (chpasswd,
 #        newusers, "passwd --stdin", "passwd -d", "passwd -u",
 #        "usermod -p", "usermod -U", "useradd -p"); and each password
 #        matches its "-again" copy; and for lab files only, root's chage
@@ -66,7 +67,10 @@
 #          public key on the ISO. Whenever it stops, it must show a message
 #          with the right reason on console 9, take back the answers that
 #          let partitioning run unasked, and wait for good, even if sleep
-#          or debconf-set fails;
+#          or debconf-set fails. Before it lists the disks it must run
+#          "udevadm settle --timeout=N" (N above 0, not behind && or ||),
+#          and a udevadm that fails or is missing must change nothing;
+
 #        - a numeric partman-auto-lvm/guided_size is at least the total of
 #          the recipe's logical volumes, and one that fills the volume
 #          group ("max", 100% or none) fails when the last volume has a
@@ -82,7 +86,15 @@
 #      - for lab files only, a late_command block that adds the ISO's SSH
 #        public key, if it has one, to root's authorized_keys after root's
 #        password is expired, logs its fingerprint, and fails for a damaged
-#        key; and no public key in the preseed itself;
+#        key; once the key is written and checked (authorized_keys must end
+#        with the ISO's keys), "chroot /target usermod -p '!' root" and then
+#        "chroot /target chage -d -1 root", the only password commands
+#        allowed after the expiry, each once, as plain statements of the key
+#        block's then-part after that check. Run on a fake shadow file,
+#        root's password must end locked and not expired with a key, and
+#        still expired with none, a damaged key, an authorized_keys that
+#        can't be written, an append that stores only the first key, or a
+#        lock that fails; and no public key in the preseed itself;
 #      - SSH: openssh-server preseeded to keys-only, and a late_command
 #        drop-in with PermitRootLogin prohibit-password (its old name
 #        without-password, or no),

@@ -56,6 +56,7 @@ Labels: **Verified** (observed or tested, with evidence) · **Inferred**
 - All use the same LVM layout (separate `/var`, `/var/log`, `/var/log/audit`, `/tmp`, `/var/tmp`, `/home`, `/srv`, 4 GiB swap), SELinux enforcing, firewalld with SSH, chrony, `clearpart --all` and `zerombr`. **Verified**.
 - Installing the lab VM with the DC off: the installer fetches the kickstart before reading its `network` line, so the GRUB line needs `ip=172.16.1.3::172.16.1.1:255.255.255.0:::none nameserver=1.1.1.1` as well as `inst.ks=`. The empty interface field makes NetworkManager's initrd parser build a connection that isn't bound to an interface name. **Inferred** from NetworkManager source (`nmi-cmdline-reader.c`); not run.
 - An expired password also blocks SSH key logins (PAM forces the change), so the lab VM's first root login must be at the console. **Inferred** (Linny).
+- Since D25 (2026-12-12), with the ISO's key installed, root's password is locked (`usermod -L`) and not expired, so key logins, `sudo`, `su` to root and root's cron work at once, the console refuses every password, and `passwd` over SSH restores console logins. `/etc/shadow` keeps `shadow_t` after the `chroot` from `%post --nochroot`. **Verified** (nested guest, AlmaLinux 10.3).
 - `ozo-virt-install` passes `inst.ks=<URL>` and the network via `ip=`; these kickstarts use DHCP or their own static `network` lines. **Verified**: both repos.
 
 ## The guard and the ISO's SSH key (D18, D19; Linny, 2026-12-09)

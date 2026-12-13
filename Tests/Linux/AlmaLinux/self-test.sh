@@ -27,16 +27,23 @@
 #   n01-n20   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g62   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V virtual machines
+#   g01-g68   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V virtual machines
 #             only (g14-g20), the message and the wait when it refuses an
 #             install (g21-g25), the ISO's SSH public key (g26-g31),
 #             'or try again' for a wrong disk only (g32-g33), a wait that never
 #             ends or spins (g34-g36, g38-g40, g50), a key with no newline (g37),
 #             no other script before the disks are partitioned (g41-g42),
 #             the reason shown (g43-g47), and the SMBIOS strings matched
-#             exactly (g48-g49)
-#   key01-key15  the %post section that adds the ISO's SSH public key for
-#             root and logs its fingerprint
+#             exactly (g48-g49), and udevadm settle before the disks are
+#             listed (g63-g64), as a command with a timeout (g65-g67),
+#             whose failure is ignored (g68)
+#   key01-key31  the %post section that adds the ISO's SSH public key for
+#             root and logs its fingerprint; with it, root's password locked
+#             and not expired (key16-key24), no key joined to a line (key25),
+#             and the check that authorized_keys ends with the keys, with
+#             the lock and un-expiry only after it, once each, unconditional
+#             (key26-key31)
+
 #   e01-e06   a %post that stops at the first failed command
 #   s01-s14   the lab VM's SSH drop-in, and keys only in any other file
 #   a01-a20   automatic updates (a14 is a guest; the rest are the lab VM)
@@ -863,7 +870,28 @@ new_case g62-lab-guard-no-disk-file "$LAB"
 sub 'cat > /tmp/ozo-disk.cfg' 'cat > /dev/null'
 sub "# List the disks" "# /tmp/ozo-disk.cfg\n# List the disks"
 expect 1 "lab: no part lines in /tmp/ozo-disk.cfg (for a first disk of the minimum size)"
+new_case g63-lab-guard-no-settle "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" ""
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g64-lab-guard-settle-late "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" ""
+sub "keys=/ozo-root-keys.cfg\n# Refuse" "keys=/ozo-root-keys.cfg\nudevadm settle --timeout=30 2>/dev/null || :\n# Refuse"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+# udevadm settle as a command, not text (Contesta's audit of D24), and its failure or absence ignored
+new_case g65-lab-guard-settle-behind-colon "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" ": udevadm settle --timeout=30 2>/dev/null || :\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g66-lab-guard-settle-commented "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "# udevadm settle --timeout=30 2>/dev/null || :\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g67-lab-guard-settle-no-wait "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=0 2>/dev/null || :\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must run 'udevadm settle' before it lists the disks"
+new_case g68-lab-guard-settle-failure-stops "$LAB"
+sub "udevadm settle --timeout=30 2>/dev/null || :\n" "udevadm settle --timeout=30 2>/dev/null || exit 1\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must ignore a udevadm that fails and let a good machine through quietly, but exits 1" "lab: the disk guard must ignore no udevadm and let a good machine through quietly, but exits 1"
 # The %post section that adds the ISO's SSH public key for root
+
 new_case key01-lab-no-key-section "$LAB"
 sub "keys=/ozo-root-keys.cfg\n# Determine if the ISO holds a key\n" "keys=/ozo-other.cfg\n"
 expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: key: 0 %post sections read /ozo-root-keys.cfg, expected 1"
@@ -887,7 +915,8 @@ sub "set -euo pipefail\nkeys=" "keys="
 expect 1 "key: with a damaged key, %post (line"
 new_case key08-lab-key-only-first "$LAB"
 sub 'cat "$keys" >> ' 'head -n 1 "$keys" >> '
-expect 1 "key: with two keys, root's authorized_keys is"
+# Since D25 the check that authorized_keys ends with the ISO's keys stops this, before root's password is locked
+expect 1 "key: with two keys, %post (line" "exits 1" "key: with two keys, root's password is not locked and expired, expected locked and not expired"
 new_case key09-lab-key-required "$LAB"
 sub "    echo \"ozo-root-key: none" "    false; echo \"ozo-root-key: none"
 expect 1 "key: with no key, %post (line"
@@ -906,10 +935,64 @@ sub " --log=/mnt/sysroot/root/ozo-root-key.log" " --log=/root/ozo-root-key.log"
 expect 1 "logs to '/root/ozo-root-key.log', expected --log=/mnt/sysroot/root/ozo-root-key.log"
 new_case key14-lab-key-no-fingerprint "$LAB"
 sub 'added for root: $fingerprints"' 'added for root: $fingerprints" > /dev/null'
-expect 1 "key: with two keys, %post (line" "logs '', expected each key's fingerprint"
+expect 1 "key: with two keys, %post (line" "logs \"ozo-root-key: root's password is locked and doesn't expire; log in with the key\n\", expected each key's fingerprint"
 new_case key15-lab-key-none-not-logged "$LAB"
 sub '    echo "ozo-root-key: none; this ISO has no SSH public key"' "    :"
 expect 1 "key: with no key, %post (line" "logs '', expected each key's fingerprint, or 'none' for no key"
+# With the key, root's password locked and not expired; without it, or after a failure, still expired
+new_case key16-lab-unexpire-without-lock "$LAB"
+sub "    chroot /mnt/sysroot usermod -p '!' root\n" ""
+expect 1 "key: with two keys, root's password is not locked and not expired, expected locked and not expired"
+new_case key17-lab-lock-without-unexpire "$LAB"
+sub "    chroot /mnt/sysroot chage -d -1 root\n" ""
+expect 1 "key: with two keys, root's password is locked and expired, expected locked and not expired"
+new_case key18-lab-unexpire-before-lock "$LAB"
+sub "    chroot /mnt/sysroot usermod -p '!' root\n    chroot /mnt/sysroot chage -d -1 root\n" "    chroot /mnt/sysroot chage -d -1 root\n    chroot /mnt/sysroot usermod -p '!' root\n"
+expect 1 "key: with a lock that fails, root's password is not locked and not expired, expected not locked and expired"
+new_case key19-lab-lock-before-key-written "$LAB"
+sub "    mkdir -p /mnt/sysroot/root/.ssh\n" "    chroot /mnt/sysroot usermod -p '!' root\n    mkdir -p /mnt/sysroot/root/.ssh\n"
+expect 1 "key: with an authorized_keys that can't be written, root's password is locked and expired, expected not locked and expired"
+new_case key20-lab-lock-without-key "$LAB"
+sub "    echo \"ozo-root-key: none" "    chroot /mnt/sysroot usermod -p '!' root\n    chroot /mnt/sysroot chage -d -1 root\n    echo \"ozo-root-key: none"
+expect 1 "key: with no key, root's password is locked and not expired, expected not locked and expired"
+new_case key21-lab-other-ageing-in-key-section "$LAB"
+sub "    chroot /mnt/sysroot usermod -p '!' root\n" "    chroot /mnt/sysroot usermod -p '!' root\n    chroot /mnt/sysroot chage -M 5 root\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -M 5 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key22-lab-lock-in-main-post "$LAB"
+sub "dracut -f --regenerate-all\n" "dracut -f --regenerate-all\nusermod -L root\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'usermod -L root' after 'chage -d 0 root' could change or undo the expiry"
+# The lock removes the hash (usermod -L keeps it, for an unlock to bring back), the un-expiry empties
+# the last change (a date depends on the installer's clock, here 1970-01-01), and a key joins no line
+new_case key23-lab-lock-keeps-hash "$LAB"
+sub "    chroot /mnt/sysroot usermod -p '!' root\n" "    chroot /mnt/sysroot usermod -L root\n"
+expect 1 "key: with two keys, root's password is not locked and not expired, expected locked and not expired" "policy: 'chroot /mnt/sysroot usermod -L root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key24-lab-unexpire-by-date "$LAB"
+sub "    chroot /mnt/sysroot chage -d -1 root\n" "    chroot /mnt/sysroot chage -d \"\$(date +%F)\" root\n"
+expect 1 "key: with two keys, root's password is locked and expired, expected locked and not expired" "policy: 'chroot /mnt/sysroot chage -d \$(date +%F) root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key25-lab-key-joins-last-line "$LAB"
+sub "    if test -s /mnt/sysroot/root/.ssh/authorized_keys && test -n \"\$(tail -c 1 /mnt/sysroot/root/.ssh/authorized_keys)\"; then\n        echo >> /mnt/sysroot/root/.ssh/authorized_keys\n    fi\n" ""
+expect 1 "key: with a key, and one already there with no newline, root's authorized_keys is"
+# The check that authorized_keys ends with the ISO's keys, and the lock and un-expiry only after it, once each,
+# as plain statements of the key branch (Contesta's audit of D25)
+new_case key26-lab-key-check-replaced "$LAB"
+sub '    test "$(tail -c "$(wc -c < "$keys")" /mnt/sysroot/root/.ssh/authorized_keys)" = "$(cat "$keys")"\n' '    :\n'
+expect 1 "key: with two keys appended as only the first, root's password is locked and not expired, expected not locked and expired" "policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key27-lab-lock-before-key-check "$LAB"
+sub "    chroot /mnt/sysroot usermod -p '!' root\n    chroot /mnt/sysroot chage -d -1 root\n" ""
+sub "    # Check that the file now ends" "    chroot /mnt/sysroot usermod -p '!' root\n    chroot /mnt/sysroot chage -d -1 root\n    # Check that the file now ends"
+expect 1 "key: with two keys appended as only the first, root's password is locked and not expired, expected not locked and expired" "policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key28-lab-unexpire-on-boot-line "$LAB"
+sub "# Determine if the ISO holds a key\nif test -s" "if grep -qw ozo.unexpire /proc/cmdline; then chroot /mnt/sysroot chage -d -1 root; fi\n# Determine if the ISO holds a key\nif test -s"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key29-lab-unexpire-on-file "$LAB"
+sub "# Determine if the ISO holds a key\nif test -s" "test -e /etc/ozo-unexpire && chroot /mnt/sysroot chage -d -1 root\n# Determine if the ISO holds a key\nif test -s"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key30-lab-unexpire-in-else "$LAB"
+sub "    echo \"ozo-root-key: none" "    grep -qw ozo.unexpire /proc/cmdline && chroot /mnt/sysroot chage -d -1 root\n    echo \"ozo-root-key: none"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
+new_case key31-lab-unexpire-behind-or "$LAB"
+sub "    chroot /mnt/sysroot chage -d -1 root\n" "    grep -qw ozo.unexpire /proc/cmdline || chroot /mnt/sysroot chage -d -1 root\n"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: policy: 'chroot /mnt/sysroot chage -d -1 root' after 'chage -d 0 root' could change or undo the expiry"
 }
 new_case t36-lab-chage-late "$LAB"
 sub "chage -d 0 root\n" ""
