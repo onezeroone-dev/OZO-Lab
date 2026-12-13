@@ -33,14 +33,13 @@ None.
 
 ## Next steps
 
-1. **Full lab rebuild** (the human; the consultant gave the commands on
-   2026-12-13): fresh `C:\ozo-lab` (Implement-Prerequisites KNOWLEDGE.md,
-   "Build test with a hand-filled lab folder"), all four ISOs rebuilt, all
-   four lab VMs deleted and recreated. Then check: "exists after N tries" in
-   the DC transcript (D14); the client's final restart, that the task removed
-   itself, and autologon (D15); the global STATUS "Rebuild-day checks"; Linny
-   checks the Linux twins (global `FIRST-INSTALL.md` checks) after removing
-   their old host keys from the agents' `known_hosts`.
+1. **Done 2026-12-13, full lab rebuild:** fresh `C:\ozo-lab` from a `git
+   archive` of `development`, all four ISOs rebuilt, all four lab VMs
+   recreated. **D14 Verified:** "exists after 26 tries" (~13 min). **D15
+   Verified:** the client restarted to the sign-in screen, its setup task is
+   gone, autologon is off. Linux twins: round 5 passed (global
+   `FIRST-INSTALL.md`). Details and the rebuild-day checks still open: global
+   STATUS step 6.
 2. **Optional, Linny (Contesta's Low notes, LOG.md top entry):** an
    AlmaLinux once-only check for the log line (LA9); loosen pscheck's tag
    regex (`Tests/Linux/Debian/pscheck.py:285`) to accept `--tag ozo-guard`,
@@ -55,8 +54,9 @@ None.
 
 ## Done but unverified
 
-- The raised pins and the corrected configuration in a real build.
-- D14 and D15 in a real build; D13's nupkg path on the client.
+- D13's nupkg path on the client. (The raised pins, the corrected
+  configuration, D14 and D15 ran in the 2026-12-13 real build; the DC holds
+  one version of each pinned module.)
 - M3 (lab VMs reach the LAN through WinNAT) is **Inferred**; closed without a
   test (no agent gets build-host access).
 

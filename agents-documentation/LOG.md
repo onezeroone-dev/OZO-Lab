@@ -2,6 +2,11 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-13 (consultant: full lab rebuild verified)
+
+- Agents: the consultant, Linny.
+- The human rebuilt `C:\ozo-lab` and all four lab VMs from the development scripts. Linny: Linux twins round 5, every check passed (global FIRST-INSTALL.md). Consultant, PowerShell Direct read-only: D14 26 tries; D15 passed; DC services, DFS root, one version per pinned module; client joined, TPM and Secure Boot (global STATUS step 6).
+
 ## 2026-12-13 (consultant: handoff; disk-log gaps closed)
 
 - Agents: the consultant, Linny, Contesta.
