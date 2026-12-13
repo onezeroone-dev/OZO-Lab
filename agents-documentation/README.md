@@ -44,3 +44,4 @@ list, so keep it accurate and don't remove past contributors.
 - Lawra: licensing and Microsoft media review; licence and terms wording, SECURITY.md (2026-12-05)
 - Linny, Pshelly, Commela, PaulBlart, Contesta (2026-12-09): the Linux lab's kickstart and preseed, their suites and wrapper, docs, security review, official run
 - Linny, Pshelly, PaulBlart, Contesta, Commela, Claude (consultant) (2026-12-10): the Linux installers' security fixes and nested installs, raised pins and new tests, security review, audits, documentation pass, coordination
+- Lawra, Commela (2026-12-13): pre-release legal pass (CDDL paragraph, Linux and MariaDB trademark lines, D26) and its house-style edit

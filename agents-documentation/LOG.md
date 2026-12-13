@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-13 (consultant: pre-release legal pass; handoff)
+
+- Agents: the consultant, Lawra, Commela.
+- Lawra (global STATUS step 7): README CDDL paragraph rewritten to match the builds (AlmaLinux prebuilt kmod from zfsonlinux.org, `cfg:341-355`; Debian `zfs-dkms`, `cfg:277-282`); AlmaLinux, Debian, Linux and MariaDB trademark lines added (D26). Commela: plain-language pass (DKMS spelled out, "kABI-tracking kmod" dropped); Lawra confirmed the meaning holds.
+- The human: no rename of "OZO Linux Lab" (a description), no registered-trademark sign (README stays pure ASCII). Static suite 220/220, exit 0, after both edits.
+
 ## 2026-12-13 (consultant: full lab rebuild verified)
 
 - Agents: the consultant, Linny.
