@@ -60,10 +60,12 @@
 #          with the right reason on console 9 and waits for good, even if
 #          sleep fails, and logs no disk. When it lets an install through,
 #          it logs "ozo-guard: The OS disk is /dev/<name>, ..." on standard
-#          error, naming the disk it chose. Before it lists the disks, it
-#          runs "udevadm settle --timeout=N" (N above 0) at the top level, in
-#          the foreground, without -E or --exit-if-exists and not behind &&
-#          or ||; a udevadm that fails or is missing changes nothing;
+#          error, naming the disk it chose, only once /tmp/ozo-disk.cfg is
+#          written, and still exits 0 if standard error is full or closed.
+#          Before it lists the disks, it runs "udevadm settle --timeout=N"
+#          (N above 0) at the top level, in the foreground, without -E or
+#          --exit-if-exists and not behind && or ||; a udevadm that fails or
+#          is missing changes nothing;
 #        - no other script that runs before the disks are partitioned;
 #        - a %post --nochroot section that adds the ISO's SSH public key, if
 #          it has one, to root's authorized_keys after root's password is

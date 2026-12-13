@@ -96,7 +96,7 @@ preseed's addresses were changed.
 - ~~`/dev/sda` is the 40 GiB OS disk at SCSI LUN 0 on the Hyper-V VM.~~ **Disproved** for Hyper-V by the AlmaLinux install, 2026-12-10 (D24).
 - `grub-installer/force-efi-extra-removable` plus the EFI entry boots on Hyper-V Gen 2.
 - The installed NIC is `eth0`.
-- Since 2026-12-12 the guard logs `The OS disk is /dev/<name>, at SCSI LUN 0.` (tag `ozo-guard`, `logger`) once both `debconf-set` calls have worked. The installer's syslog is expected in `/var/log/installer/syslog` on the installed system. **Hypothesis**; at the next install, check with `grep ozo-guard /var/log/installer/syslog`.
+- Since 2026-12-12 the guard logs `The OS disk is /dev/<name>, at SCSI LUN 0.` (tag `ozo-guard`, `logger`) once both `debconf-set` calls have worked. On the installed system it's in `/var/log/installer/syslog` (`Dec 13 02:41:55 ozo-guard: The OS disk is /dev/sdc, at SCSI LUN 0.`). **Verified** 2026-12-12 on the Hyper-V lab VM (global `FIRST-INSTALL.md`, round 4). Find it with `grep 'The OS disk' /var/log/installer/syslog`, not `grep -r ozo-guard /var/log/installer/`: the guard's own script, in `cdebconf/questions.dat`, matches `ozo-guard` too and floods the output.
 
 ## Contesta's mutants (2026-12-08; harness in the scratchpad, not kept)
 

@@ -1855,7 +1855,8 @@ def sandboxed(text, shell, work, environment, errors):
 
     work is a temporary folder the caller has filled; its "state" folder is
     given to the user nobody when the checks run as root. The script's
-    output is thrown away, and its errors go to the file errors.
+    output is thrown away, and its errors go to the file errors (which may
+    be /dev/full, where every write fails).
     """
     state = os.path.join(work, "state")
     options = {}
@@ -1927,7 +1928,7 @@ def write_wait_stubs(bin_dir, state, sleep_fails):
                    "{ %s; }\nexit 0\n" % (state, state, WAIT_ROUNDS, held))
 
 
-def run_guard(guard, machine, sleep_fails=False, udevadm=0):
+def run_guard(guard, machine, sleep_fails=False, udevadm=0, stderr_fails=None, disk_file_fails=False):
     """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; its DISK_FILE, or None; what it wrote to standard error).
 
     machine is a dictionary: disks (each one's SCSI address, name and size
@@ -1944,6 +1945,10 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
     returned even if the guard hides their exit 127. The sleep stub, or with
     sleep_fails the tail stub, kills a guard that waits (see write_wait_stubs).
     udevadm is the exit code of the udevadm stub, or None for no udevadm.
+    stderr_fails is "full" for a standard error on /dev/full, "closed" for
+    one that is closed, or None for neither; then nothing it writes there is
+    kept, and no command not found is seen. With disk_file_fails, the fake
+    DISK_FILE is a folder, so writing it fails.
     """
     with tempfile.TemporaryDirectory() as work:
         fakes = {"sys/class/dmi/id/sys_vendor": machine["vendor"],
@@ -1975,6 +1980,9 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
         os.makedirs(state)
         console = os.path.join(state, "tty9")
         disk_file = os.path.join(state, "disk.cfg")
+        # Determine if writing DISK_FILE should fail; a folder in its place can't be written
+        if disk_file_fails:
+            os.makedirs(disk_file)
         write_wait_stubs(bin_dir, state, sleep_fails)
         # Stub logger: the installer's logger isn't needed here
         write_stub(os.path.join(bin_dir, "logger"), "#!/bin/sh\nexit 0\n")
@@ -1989,10 +1997,16 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
                            (r"/dev/tty9\b", console), (re.escape(DISK_FILE) + r"\b", disk_file), (re.escape(KEY_FILE) + r"\b", keys)):
             command = re.sub(r"(?<![\w./-])" + path, lambda _match, fake=fake: fake, command)
         environment = {"PATH": bin_dir, "HOME": state, "LC_ALL": "C"}
-        errors = os.path.join(work, "stderr")
+        errors = "/dev/full" if stderr_fails == "full" else os.path.join(work, "stderr")
+        # Determine if standard error should be closed; the guard closes it first
+        if stderr_fails == "closed":
+            command = "exec 2>&-\n" + command
         code = sandboxed(command, "/bin/sh", work, environment, errors)
-        with open(errors, encoding="utf-8", errors="replace") as handle:
-            logged = handle.read()
+        logged = ""
+        # Determine if standard error went to a file; /dev/full reads as endless NULs
+        if stderr_fails != "full":
+            with open(errors, encoding="utf-8", errors="replace") as handle:
+                logged = handle.read()
         # bash says "/bin/sh: line 1: <name>: command not found"; dash "/bin/sh: 1: <name>: not found"
         missing = sorted(set(re.findall(r"^\S*sh: (?:line \d+: |\d+: )?(.+?): (?:command )?not found$",
                                         logged, re.MULTILINE)))
@@ -2003,7 +2017,7 @@ def run_guard(guard, machine, sleep_fails=False, udevadm=0):
                 shown = handle.read()
         chosen = None
         # Determine if the guard wrote the lines that name the OS disk
-        if os.path.exists(disk_file):
+        if os.path.isfile(disk_file):
             with open(disk_file, encoding="utf-8", errors="replace") as handle:
                 chosen = handle.read()
         return code, code == -signal.SIGKILL and os.path.exists(os.path.join(state, "waited")), shown, missing, chosen, logged
@@ -2212,6 +2226,25 @@ def check_lab_guard(version, path, lines, scripts, pins, failures):
         else:
             check_lab_disk(parse(version, path, chosen or ""), "sda", found)
         failures.extend("%s (for %s)" % (failure, description) for failure in found)
+    # Iterate over a standard error that fails, full or closed: the log line must never stop an install
+    for description, stderr_fails in (("a full standard error", "full"), ("a closed standard error", "closed")):
+        code, waited, shown, _missing, chosen, _logged = run_guard(guard, good, stderr_fails=stderr_fails)
+        found = []
+        # Determine if the guard didn't let a good machine through quietly, so its log line could stop an install
+        if code != 0 or waited or shown:
+            failures.append("lab: the disk guard must let a good machine through quietly with %s, where its log line can't be "
+                            "written, but exits %s%s; end the line with '|| :'" % (description, code, " and shows a message" if shown else ""))
+        else:
+            check_lab_disk(parse(version, path, chosen or ""), "sda", found)
+        failures.extend("%s (for %s)" % (failure, description) for failure in found)
+    # Run the guard on a good machine where DISK_FILE can't be written: the install must stop, with no disk logged
+    code, waited, shown, _missing, _chosen, logged = run_guard(guard, good, disk_file_fails=True)
+    # Determine if the guard carried on without the file
+    if code == 0 and not waited:
+        failures.append("lab: the disk guard exits 0 when it can't write %s, so the install would carry on without it" % DISK_FILE)
+    # Determine if the guard logged a disk it couldn't name for Anaconda
+    if CHOSEN_LOG in logged:
+        failures.append("lab: the disk guard logs '%s ...' although it couldn't write %s; log it only after the file" % (CHOSEN_LOG, DISK_FILE))
     # Run the guard once more, on a machine it refuses, with a sleep that fails
     code, waited = run_guard(guard, dict(good, disks=[]), sleep_fails=True)[:2]
 

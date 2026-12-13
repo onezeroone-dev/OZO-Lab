@@ -8,7 +8,9 @@
 # folder, breaks it with a text substitution, runs run-tests.sh on that folder,
 # and checks both the exit code and the expected FAIL message. A substitution
 # that doesn't apply (for example because the kickstart changed) stops the
-# self-test with exit 2, so a case can't pass by testing an unbroken file.
+# self-test with exit 2, so a case can't pass by testing an unbroken file; so
+# does one whose text is found more than once (sub only), so it can't break a
+# different line, such as a comment, from the one intended.
 #
 # Cases, by family:
 #   baseline  a green run of the real kickstarts
@@ -27,7 +29,7 @@
 #   n01-n20   the lab VM's pinned network, host name and disk, where a
 #             consistent change everywhere must still fail, and renamed
 #             copies of the lab file
-#   g01-g75   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V
+#   g01-g78   the lab VM's guard: the disk (g01-g13, g51-g62), Hyper-V
 #             virtual machines only (g14-g20), the message and the wait when
 #             it refuses an install (g21-g25), the ISO's SSH public key
 #             (g26-g31), 'or try again' for a wrong disk only (g32-g33), a
@@ -39,7 +41,9 @@
 #             (g65-g67) whose failure is ignored (g68), at the top level, in
 #             the foreground and without -E or --exit-if-exists (g69-g72),
 #             and the chosen disk logged by name, only once it is named
-#             (g73-g75)
+#             (g73-g75), a log line that can't be written never stopping
+#             the install (g76-g77), and no log when the disk's file can't
+#             be written (g78)
 #   key01-key33  the %post section that adds the ISO's SSH public key for
 #             root and logs its fingerprint; with it, root's password locked
 #             and not expired (key16-key24), no key joined to a line (key25),
@@ -101,7 +105,7 @@ new_case() {
     tr -d '\r' < "$2" > "$CASE_FILE"
 }
 
-# sub function; replace the first match of <old> with <new> in a file, or stop the self-test; \n in <old> and <new> is a newline (usage: sub <old> <new> [<file>])
+# sub function; replace the only match of <old> with <new> in a file, or stop the self-test if there's none or more than one; \n in <old> and <new> is a newline (usage: sub <old> <new> [<file>])
 sub() {
     # Determine if the substitution fails
     if ! python3 -I -c '
@@ -109,13 +113,13 @@ import sys
 path, old, new = sys.argv[1], sys.argv[2].replace("\\n", "\n"), sys.argv[3].replace("\\n", "\n")
 with open(path, encoding="utf-8") as handle:
     text = handle.read()
-if old not in text:
+if text.count(old) != 1:
     sys.exit(1)
 with open(path, "w", encoding="utf-8", newline="\n") as handle:
     handle.write(text.replace(old, new, 1))
 ' "${3:-$CASE_FILE}" "$1" "$2"; then
-        # Substitution didn't apply; stop, because the case would test an unbroken file
-        echo "ERROR: case '$(basename "$CASE_DIR")': '$1' not found in ${3:-$CASE_FILE}" >&2
+        # Substitution didn't apply, or could apply to another line; stop, because the case would test an unbroken file or the wrong line
+        echo "ERROR: case '$(basename "$CASE_DIR")': '$1' not found, or found more than once, in ${3:-$CASE_FILE}" >&2
         exit 2
     fi
 }
@@ -384,7 +388,7 @@ sub "set -euo pipefail\n" ""
 sub "chage -d 0 user\n" "chage -d 0 user\nsystemctl daemon-reload\n"
 expect 1 "policy: 'chage -d 0 user' isn't the last command and 'set -e' isn't in effect before it"
 new_case h04-no-erroronfail "$G10"
-sub " --erroronfail" ""
+sub "bash --erroronfail --log" "bash --log"
 expect 1 "policy: the %post with 'chage -d 0 user' has no --erroronfail"
 new_case h09-exit-after-chage "$G10"
 sub "set -euo pipefail\n" ""
@@ -706,11 +710,11 @@ new_case g10-lab-guard-waits "$LAB"
 sub "while :; do sleep 3600 || tail -f /dev/null; done" "while :; do :; done"
 expect 1 "lab: the disk guard didn't finish within 10 s for a missing first disk"
 new_case g11-lab-minimum-below-layout "$LAB"
-sub "SCSI LUN 0, at least 70 GiB" "SCSI LUN 0, at least 60 GiB"
+sub "# OS disk     : SCSI LUN 0, at least 70 GiB" "# OS disk     : SCSI LUN 0, at least 60 GiB"
 sub "-ge 146800640" "-ge 125829120"
 expect 1 "lab: the header's OS disk minimum is 60 GiB (61440 MiB), but the layout needs"
 new_case g12-lab-header-os-disk-differs "$LAB"
-sub "SCSI LUN 0, at least 70 GiB" "/dev/sda, at least 70 GiB"
+sub "# OS disk     : SCSI LUN 0, at least 70 GiB" "# OS disk     : /dev/sda, at least 70 GiB"
 expect 1 "lab: the header's OS disk is '/dev/sda, at least 70 GiB"
 new_case g13-lab-header-os-disk-missing "$LAB"
 sub "# OS disk     : SCSI LUN 0, at least 70 GiB" "# OS disk     : SCSI LUN 0"
@@ -779,7 +783,7 @@ new_case g32-lab-guard-disk-no-try-again "$LAB"
 sub "off, or try again." "off."
 expect 1 "lab: the disk guard must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing first disk"
 new_case g33-lab-guard-hyper-v-try-again "$LAB"
-sub 'action="Turn this computer off."' 'action="Turn this computer off, or try again."'
+sub 'Hyper-V virtual machine."\naction="Turn this computer off."' 'Hyper-V virtual machine."\naction="Turn this computer off, or try again."'
 expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
 new_case g34-lab-guard-wait-ends-with-sleep "$LAB"
 sub "    while :; do sleep 3600 || tail -f /dev/null; done\n" "    while sleep 3600; do :; done\n"
@@ -915,6 +919,17 @@ expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard doesn't lo
 new_case g75-lab-guard-disk-log-before-checks "$LAB"
 sub "keys=/ozo-root-keys.cfg\n# Refuse" "keys=/ozo-root-keys.cfg\necho \"ozo-guard: The OS disk is /dev/\${1##*/}, at SCSI LUN 0.\" >&2 || :\n# Refuse"
 expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard logs 'ozo-guard: The OS disk is ...' for a missing first disk, which it must refuse"
+# A log line that can't be written never stops the install, and the disk is logged only once its file is written (Contesta's third audit)
+new_case g76-lab-guard-disk-log-failure-stops "$LAB"
+sub "at SCSI LUN 0.\" >&2 || :\n%end" "at SCSI LUN 0.\" >&2\n%end"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must let a good machine through quietly with a full standard error, where its log line can't be written, but exits 1" "lab: the disk guard must let a good machine through quietly with a closed standard error, where its log line can't be written, but exits 1"
+new_case g77-lab-guard-disk-log-failure-exits "$LAB"
+sub "at SCSI LUN 0.\" >&2 || :\n%end" "at SCSI LUN 0.\" >&2 || exit 1\n%end"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard must let a good machine through quietly with a full standard error, where its log line can't be written, but exits 1"
+new_case g78-lab-guard-disk-log-before-file "$LAB"
+sub "echo \"ozo-guard: The OS disk is /dev/\$disk, at SCSI LUN 0.\" >&2 || :\n" ""
+sub "disk=\${1##*/}\ncat" "disk=\${1##*/}\necho \"ozo-guard: The OS disk is /dev/\$disk, at SCSI LUN 0.\" >&2 || :\ncat"
+expect 1 "FAIL ozo-linux-lab-almalinux-10-vm.cfg: lab: the disk guard logs 'ozo-guard: The OS disk is ...' although it couldn't write /tmp/ozo-disk.cfg"
 # The %post section that adds the ISO's SSH public key for root
 
 new_case key01-lab-no-key-section "$LAB"

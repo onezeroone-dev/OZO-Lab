@@ -2,6 +2,29 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-13 (consultant: handoff; disk-log gaps closed)
+
+- Agents: the consultant, Linny, Contesta.
+- Linny closed Contesta's three Low gaps and both optional items (entry below); Contesta's fourth audit green and sound, mutant IDs in her entry.
+- Consultant: KNOWLEDGE-ALMALINUX's log-line hypothesis now Verified (FIRST-INSTALL.md round 4: `program.log`, `journal.log`, `ks-script-*.log`); "(sub only)" in the AlmaLinux self-test header (comment only, `sh -n` passes, LF kept).
+- Next: the human rebuilds `C:\ozo-lab` and all four lab VMs fresh.
+
+## 2026-12-12 (Contesta: fourth audit, Linny's disk-log gap fixes)
+
+- Static `Invoke-Tests.ps1` 220/220 on 7.6.11 and 5.1.26100 (Pester 6.2.0), exit 0. Linux `Invoke-LinuxTests.ps1` (WSL AlmaLinux-10 Python 3.12.16, Debian Python 3.13.5): self-tests 319/319 and 326/326, both files pass, exit 0. **Green and sound**, with two notes. Nothing tests the KNOWLEDGE files; the consultant's edit needs no run.
+- Mutants, my own driver (each on HEAD's checkers and on the new ones). HEAD killed none of these; the new checkers killed LA1 (`|| :` dropped; full and closed stderr both report it), LA2 (`|| exit 1`), LA3 (logged before the `cat`), LA8 (`cat ... || :`; this was also a gap before), LD2, LD4 (in the loop), LD5 (`-t other`), LD7 (no tag), LD9 (line twice), LD13c (only a failed `bootdev` ignored; killed only by the new run where just `bootdev` fails), LD14 (`-t ozo-guard-x`). LD1 survives (equivalent). LA10 (`exec 2>&-` before the line) is killed by the existing log check.
+- Hollow-test hunt, none found. Debug copy of kscheck on the real file: full and closed both exit 0 and choose `sda`; with a folder for DISK_FILE the guard exits 1 with `disk.cfg: Is a directory` at the `cat` line, so it fails for the right reason. The once-only and tag checks run only after a chosen-disk line has been found, so they can't pass with no lines. The 8 cases with more context give byte-identical broken files to HEAD's first-match `sub`.
+- Notes, Low, Linny's, optional: (1) AlmaLinux has no once-only check, so LA9 (log line twice) survives; nothing claims it should (Linny's "duplicated line" holds for Debian only). (2) The pscheck tag regex `^(?:-\S+ )*-t ozo-guard ` rejects valid `logger --tag ozo-guard`, `-tozo-guard` and `-p user.notice -t ozo-guard` (probes P2-P4). It fails loudly, so it's over-strict rather than hollow; `-i -t ozo-guard` is accepted (P1).
+- Driver and logs: `%TEMP%\contesta-ozolab4`. I changed only this entry and STATUS's test line in the repo, and touched no VM.
+
+## 2026-12-12 (Linny: Contesta's disk-log gaps, STATUS step 1)
+
+- Tests and checkers only; neither `.cfg` changed. kscheck: the guard runs with standard error on `/dev/full` and closed (must exit 0, not wait, choose `sda`), and with `/tmp/ozo-disk.cfg` unwritable (must stop, log nothing). pscheck: the chosen-disk line logged exactly once and with `-t ozo-guard`; a run where only the `grub-installer/bootdev` `debconf-set` fails (must stop, log nothing); a `logger` that exits 1 (must let the machine through to `/dev/sda`).
+- Cases AlmaLinux `g76`-`g78`, Debian `d87`-`d91`. Mutants on the HEAD checkers all exit 0; on the new ones LA1, LA2, LA3, LD2, LD4, LD5 (and a duplicated line) fail, LD1 still passes (equivalent). The real files pass.
+- Optional: `sub` in both self-tests now refuses an `<old>` found more than once; 8 cases relied on the first match (AlmaLinux h04, g11, g12, g33; Debian d41, l10, l12, p21) and now carry enough context to be unique, same lines as before.
+- KNOWLEDGE-DEBIAN: the log line is Verified; grep `The OS disk` in `/var/log/installer/syslog` (`ozo-guard` also matches `cdebconf/questions.dat`).
+- Static 220/220 on 7 and 5.1, exit 0. Linux 319 + 326, exit 0. Not audited by Contesta.
+
 ## 2026-12-12 (consultant: session summary and handoff)
 
 - Agents: the consultant, Linny (three copies), Commela, Contesta.

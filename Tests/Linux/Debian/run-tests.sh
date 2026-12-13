@@ -68,12 +68,13 @@
 #          with the right reason on console 9, take back the answers that
 #          let partitioning run unasked, and wait for good, even if sleep
 #          or debconf-set fails, and log no disk. When it lets an install
-#          through, it must log "The OS disk is /dev/<name>, ..." with
-#          logger, naming the disk it chose, and only once both debconf-set
-#          calls have worked. Before it lists the disks, it must run
-#          "udevadm settle --timeout=N" (N above 0) at the top level, in the
-#          foreground, without -E or --exit-if-exists and not behind && or
-#          ||; a udevadm that fails or is missing must change nothing;
+#          through, it must log "The OS disk is /dev/<name>, ..." once, with
+#          "logger -t ozo-guard", naming the disk it chose, and carry on if
+#          logger fails; and log it only once both debconf-set calls have
+#          worked. Before it lists the disks, it must run "udevadm settle
+#          --timeout=N" (N above 0) at the top level, in the foreground,
+#          without -E or --exit-if-exists and not behind && or ||; a udevadm
+#          that fails or is missing must change nothing;
 #        - a numeric partman-auto-lvm/guided_size is at least the total of
 #          the recipe's logical volumes, and one that fills the volume
 #          group ("max", 100% or none) fails when the last volume has a

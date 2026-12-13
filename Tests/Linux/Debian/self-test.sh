@@ -7,7 +7,9 @@
 # runs run-tests.sh on that folder, and checks both the exit code and the
 # expected FAIL message. A substitution that doesn't apply (for example
 # because the preseed changed) stops the self-test with exit 2, so a case
-# can't pass by testing an unbroken file.
+# can't pass by testing an unbroken file; so does one whose text is found
+# more than once (sub only), so it can't break a different line, such as a
+# comment, from the one intended.
 #
 # Cases, by family (one broken copy per check and per branch):
 #   baseline   a green run of the real preseed
@@ -25,8 +27,10 @@
 #              (r01-r05), renamed copies of the lab file (r06-r08) and the
 #              host name (r09-r13)
 #   w01-w44    the password expiry and other ways to set a password
-#   d01-d86    the target disk and the guard (d84-d86: the chosen disk logged
-#              by name, only once the installer has been told; d74-d83:
+#   d01-d91    the target disk and the guard (d84-d91: the chosen disk logged
+#              by name, once, with the tag ozo-guard, only once the installer
+#              has been told, and a logger that fails never stopping the
+#              install; d74-d83:
 #              udevadm settle before the disks are listed, as a command with
 #              a timeout whose failure is ignored, at the top level, in the
 #              foreground and without -E or --exit-if-exists; d63-d73: the
@@ -97,7 +101,7 @@ new_case() {
     tr -d '\r' < "$2" > "$CASE_FILE"
 }
 
-# sub function; replace the first match of <old> with <new> in a file, or stop the self-test; \n in <old> and <new> is a newline (usage: sub <old> <new> [<file>])
+# sub function; replace the only match of <old> with <new> in a file, or stop the self-test if there's none or more than one; \n in <old> and <new> is a newline (usage: sub <old> <new> [<file>])
 sub() {
     # Determine if the substitution fails
     if ! python3 -I -c '
@@ -105,13 +109,13 @@ import sys
 path, old, new = sys.argv[1], sys.argv[2].replace("\\n", "\n"), sys.argv[3].replace("\\n", "\n")
 with open(path, encoding="utf-8") as handle:
     text = handle.read()
-if old not in text:
+if text.count(old) != 1:
     sys.exit(1)
 with open(path, "w", encoding="utf-8", newline="\n") as handle:
     handle.write(text.replace(old, new, 1))
 ' "${3:-$CASE_FILE}" "$1" "$2"; then
-        # Substitution didn't apply; stop, because the case would test an unbroken file
-        echo "ERROR: case '$(basename "$CASE_DIR")': '$1' not found in ${3:-$CASE_FILE}" >&2
+        # Substitution didn't apply, or could apply to another line; stop, because the case would test an unbroken file or the wrong line
+        echo "ERROR: case '$(basename "$CASE_DIR")': '$1' not found, or found more than once, in ${3:-$CASE_FILE}" >&2
         exit 2
     fi
 }
@@ -661,6 +665,23 @@ new_case d86-guard-disk-log-before-debconf "$LAB"
 sub "        test -n \"\$reason\" || logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n" ""
 sub "    if test -z \"\$reason\"; then \\\n        for question" "    if test -z \"\$reason\"; then \\\n        logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n        for question"
 expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' although debconf-set failed"
+# A logger that fails never stops the install; the disk is logged once, with the tag, and only once both debconf-set calls have worked (Contesta's third audit)
+new_case d87-guard-disk-log-failure-exits "$LAB"
+sub "SCSI LUN 0.\" || :; \\\n" "SCSI LUN 0.\" || exit 1; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command must let a good machine through quietly to /dev/sda when logger fails, but exits 1"
+new_case d88-guard-disk-log-in-debconf-loop "$LAB"
+sub "        test -n \"\$reason\" || logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n" ""
+sub "which disk to use.\"; \\\n        done" "which disk to use.\"; \\\n            test -n \"\$reason\" || logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n        done"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' 2 times for a first disk of the minimum size, expected once" "disk: the guard in partman/early_command must stop, and log no chosen disk, if only the debconf-set of grub-installer/bootdev fails"
+new_case d89-guard-disk-log-twice "$LAB"
+sub "SCSI LUN 0.\" || :; \\\n" "SCSI LUN 0.\" || :; \\\n        logger -t ozo-guard \"The OS disk is /dev/\$1, at SCSI LUN 0.\" || :; \\\n"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' 2 times for a first disk of the minimum size, expected once"
+new_case d90-guard-disk-log-other-tag "$LAB"
+sub "logger -t ozo-guard \"The OS disk" "logger -t other \"The OS disk"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' without 'logger -t ozo-guard' for a first disk of the minimum size"
+new_case d91-guard-disk-log-no-tag "$LAB"
+sub "logger -t ozo-guard \"The OS disk" "logger \"The OS disk"
+expect 1 "FAIL ozo-linux-lab-debian-13-vm.cfg: disk: the guard in partman/early_command logs 'The OS disk is ...' without 'logger -t ozo-guard' for a first disk of the minimum size"
 
 }
 new_case d05-guard-threshold "$LAB"
@@ -762,7 +783,7 @@ new_case d40-guard-disk-no-try-again "$LAB"
 sub "off, or try again." "off."
 expect 1 "disk: the guard in partman/early_command must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a missing first disk"
 new_case d41-guard-hyper-v-try-again "$LAB"
-sub 'action="Turn this computer off.";' 'action="Turn this computer off, or try again.";'
+sub 'Hyper-V virtual machine."; \\n    action="Turn this computer off.";' 'Hyper-V virtual machine."; \\n    action="Turn this computer off, or try again.";'
 expect 1 "must say 'or try again' for a wrong disk and nothing else, but gets it wrong for a QEMU computer"
 # The reason line, per kind of refusal (Contesta's B05), and the SMBIOS strings matched exactly (B04)
 new_case d57-guard-no-reason "$LAB"
@@ -989,14 +1010,14 @@ new_case l09-guided-size-just-too-large "$LAB"
 sub "guided_size string 36 GB" "guided_size string 37.1 GB"
 expect 1 "lvm: partman-auto-lvm/guided_size is 37.1 GB but the volume group may have only 37014 MB on the header's 36 GiB disk"
 new_case l10-volumes-too-large "$LAB"
-sub "10000 10000 10000 ext4" "13000 13000 13000 ext4"
+sub "10000 10000 10000 ext4 \\\n            \$lvmok{ } lv_name{ root }" "13000 13000 13000 ext4 \\\n            \$lvmok{ } lv_name{ root }"
 expect 1 "disk: the recipe's minimum sizes total 39624 MB but the header's 36 GiB disk has room for 38638 MB"
 new_case l11-boot-too-large "$LAB"
 sub "1024 1024 1024 ext4" "3500 3500 3500 ext4"
 expect 1 "disk: the recipe's minimum sizes total 39100 MB but the header's 36 GiB disk has room for 38638 MB"
 new_case l12-layout-too-large-without-lvm "$LAB"
 sub "partman-auto/method string lvm" "partman-auto/method string regular"
-sub "10000 10000 10000 ext4" "13000 13000 13000 ext4"
+sub "10000 10000 10000 ext4 \\\n            \$lvmok{ } lv_name{ root }" "13000 13000 13000 ext4 \\\n            \$lvmok{ } lv_name{ root }"
 expect 1 "disk: the recipe's minimum sizes total 39624 MB but the header's 36 GiB disk has room for 38638 MB"
 new_case l13-boot-grows "$LAB"
 sub "1024 1024 1024 ext4" "1024 2000 -1 ext4"
@@ -1015,7 +1036,7 @@ new_case l17-boot-grows-to-a-maximum "$LAB"
 sub "1024 1024 1024 ext4" "1024 2000 2500 ext4"
 expect 1 "lvm: partman-auto-lvm/guided_size is 36 GB but the volume group may have only 35538 MB on the header's 36 GiB disk"
 new_case p21-priority-and-maximum-too-large "$LAB"
-sub "10000 10000 10000 ext4" "10000 90000 90000 ext4"
+sub "10000 10000 10000 ext4 \\\n            \$lvmok{ } lv_name{ root }" "10000 90000 90000 ext4 \\\n            \$lvmok{ } lv_name{ root }"
 expect 0 "SUMMARY: all checks passed for 1 preseed(s)."
 
 # SSH

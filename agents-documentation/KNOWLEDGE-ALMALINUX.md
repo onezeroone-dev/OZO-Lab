@@ -132,8 +132,7 @@ for its addresses in the full installs. Not Hyper-V; Secure Boot off.
 
 ## Hypotheses to test
 
-- Since 2026-12-12 the guard writes `ozo-guard: The OS disk is /dev/<name>, at SCSI LUN 0.` to standard error once it has written `/tmp/ozo-disk.cfg`. Anaconda is expected to keep a `%pre`'s output in its logs, copied to `/var/log/anaconda/` on the installed system. **Hypothesis**; at the next install, check with `grep -r ozo-guard /var/log/anaconda/`.
-
+- ~~Anaconda keeps the guard's `ozo-guard: The OS disk is /dev/<name>, at SCSI LUN 0.` line (standard error, written after `/tmp/ozo-disk.cfg`) in `/var/log/anaconda/` on the installed system.~~ It does: in `program.log`, `journal.log` and the `%pre`'s own `ks-script-*.log`. **Verified** 2026-12-12 (global `FIRST-INSTALL.md`, round 4); find it with `grep -r ozo-guard /var/log/anaconda/`.
 - ~~The lab VM's OS disk (LUN 0) is always `sda` in the installer.~~ **Disproved** on Hyper-V, 2026-12-10: LUN 0 was `sdc` on one start and `sda` on the next (D24).
 - ~~`reboot --eject` ejects the Hyper-V ISO.~~ It does. **Verified** 2026-12-10.
 - ~~Anaconda's error dialog for a failed `%pre --erroronfail` shows the guard's message.~~ It shows only a traceback ending in `ScriptError` (2026-12-09), so the guard shows its own message: see "The guard and the ISO's SSH key".

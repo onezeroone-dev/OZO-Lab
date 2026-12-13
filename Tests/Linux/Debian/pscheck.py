@@ -1605,7 +1605,7 @@ def machine_disks(disks, minimum):
     return [(address, name, minimum + size if size in (0, -1) else size) for address, name, size in disks]
 
 
-def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
+def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0, logger_fails=False):
     """Run the guard on a fake machine; return (exit code, or None if it timed out; whether it waited for good; what it showed on console 9; commands not found; the answers it set; what it logged with logger, one line per call).
 
     machine is a dictionary: disks (each one's SCSI address, name and size in
@@ -1628,7 +1628,9 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
     reports as "not found" are returned even if the guard hides their exit
     127 (for example with "|| true"). The sleep stub, or with sleep_fails the
     tail stub, kills a guard that waits (see write_wait_stubs); with
-    sleep_fails or set_fails, debconf-set fails too.
+    sleep_fails or set_fails, debconf-set fails too; if set_fails is a
+    question's name, it fails only for that question. With logger_fails,
+    logger records its arguments and then exits 1.
     """
     with tempfile.TemporaryDirectory() as work:
         fakes = {"sys/class/dmi/id/sys_vendor": machine["vendor"],
@@ -1662,10 +1664,11 @@ def run_guard(guard, machine, sleep_fails=False, set_fails=False, udevadm=0):
         logged_file = os.path.join(state, "logged")
         console = os.path.join(state, "tty9")
         write_wait_stubs(bin_dir, state, sleep_fails)
-        # Stub debconf-set: record the answer
-        write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\nexit {int(sleep_fails or set_fails)}\n")
+        # Stub debconf-set: record the answer; fail for every question, for none, or for the one named
+        fails = f"test \"$1\" != '{set_fails}' || exit 1\nexit 0" if isinstance(set_fails, str) else f"exit {int(sleep_fails or set_fails)}"
+        write_stub(os.path.join(bin_dir, "debconf-set"), f"#!/bin/sh\nprintf '%s=%s\\n' \"$1\" \"$2\" >> '{answers_file}'\n{fails}\n")
         # Stub logger: record its arguments, one line per call
-        write_stub(os.path.join(bin_dir, "logger"), f"#!/bin/sh\necho \"$*\" >> '{logged_file}'\nexit 0\n")
+        write_stub(os.path.join(bin_dir, "logger"), f"#!/bin/sh\necho \"$*\" >> '{logged_file}'\nexit {int(logger_fails)}\n")
         # Determine if there's a udevadm; stub it, as there are no devices to wait for
         if udevadm is not None:
             write_stub(os.path.join(bin_dir, "udevadm"), f"#!/bin/sh\nexit {udevadm}\n")
@@ -1821,9 +1824,18 @@ def check_guard(guard, gib, lab, failures):
         # Determine if the guard changed another answer without stopping
         if not should_stop and answers:
             failures.append(f"disk: the guard in partman/early_command changes {', '.join(answers)} for {description}, which it lets through")
+        chosen_lines = [line for line in logged.splitlines() if CHOSEN_LOG in line]
         # Determine if a lab file's guard didn't log the disk it chose, so the install's logs wouldn't name it
         if lab and not should_stop and code == 0 and f"{CHOSEN_LOG} {disk}," not in logged:
             failures.append(f"disk: the guard in partman/early_command doesn't log '{CHOSEN_LOG} {disk}, ...' with logger for {description}, so the install's logs wouldn't name the disk it chose")
+        # ElseIf determine if a lab file's guard logged the disk it chose more than once, or without the tag the docs tell readers to look for
+        elif lab and not should_stop and code == 0:
+            # Determine if it logged the disk more than once
+            if len(chosen_lines) != 1:
+                failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' {len(chosen_lines)} times for {description}, expected once")
+            # Determine if it logged the disk without the tag ozo-guard
+            if not all(re.match(r"^(?:-\S+ )*-t ozo-guard ", line) for line in chosen_lines):
+                failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' without 'logger -t ozo-guard' for {description}, so a search for the tag wouldn't find it")
         # Determine if a lab file's guard logged a chosen disk on a machine it refuses
         if lab and should_stop and CHOSEN_LOG in logged:
             failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' for {description}, which it must refuse")
@@ -1837,6 +1849,17 @@ def check_guard(guard, gib, lab, failures):
         # Determine if the guard logged a chosen disk that the installer couldn't be told about
         if CHOSEN_LOG in logged:
             failures.append(f"disk: the guard in partman/early_command logs '{CHOSEN_LOG} ...' although debconf-set failed")
+        # Run it again where only the last disk setting fails: the installer still doesn't know the whole answer
+        code, waited, _shown, _missing, _answers, logged = run_guard(guard, good, set_fails=DISK_QUESTIONS[-1])
+        # Determine if the guard let it through, or logged a chosen disk all the same
+        if not waited or CHOSEN_LOG in logged:
+            failures.append(f"disk: the guard in partman/early_command must stop, and log no chosen disk, if only the debconf-set of {DISK_QUESTIONS[-1]} fails (exit {code}, waited: {waited}, logged: {CHOSEN_LOG in logged})")
+        # Run it on a good machine whose logger fails: the log line must never stop an install
+        code, waited, shown, _missing, answers, _logged = run_guard(guard, good, logger_fails=True)
+        chosen = [answers.get(question) for question in DISK_QUESTIONS]
+        # Determine if the guard didn't let it through quietly to /dev/sda
+        if code != 0 or waited or shown or chosen != ["/dev/sda"] * len(DISK_QUESTIONS):
+            failures.append(f"disk: the guard in partman/early_command must let a good machine through quietly to /dev/sda when logger fails, but exits {code}, sets {', '.join(DISK_QUESTIONS)} to {chosen}{' and shows a message' if shown else ''}; end the log line with '|| :'")
         # Iterate over a udevadm that fails and none at all (D24): the guard must behave as before
         for description, udevadm in (("a udevadm that fails", 1), ("no udevadm", None)):
             code, waited, shown, missing, answers, _logged = run_guard(guard, good, udevadm=udevadm)
