@@ -10,3 +10,5 @@ Builds/*/autorun.inf
 Builds/*/bootmgr
 Builds/*/bootmgr.efi
 Builds/*/setup.exe
+WIM/*/*.clg
+__pycache__/
