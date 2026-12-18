@@ -733,9 +733,9 @@ Describe "Both builds" {
         # Each pinned script's Gallery modules and minimum versions, copied from the #Requires lines of that exact release; the build installs no dependencies, so a missing or older module breaks the script
         # The modules that come with Windows (ActiveDirectory, DFSN, DFSR, GroupPolicy) aren't listed. When raising a script's pin, read the new release's #Requires lines and replace its entry here
         $Requirements = @{
-            "ozo-ad-manage-delegations 1.0.0"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1" }
-            "ozo-ad-manage-directory-objects 1.0.0"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOLogger" = "1.2.1" }
-            "ozo-windows-event-log-provider-setup 1.0.1" = @{}
+            "ozo-ad-manage-delegations 1.0.1"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
+            "ozo-ad-manage-directory-objects 1.0.1"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
+            "ozo-windows-event-log-provider-setup 1.1.0" = @{}
         }
         $Scripts | Should -Not -BeNullOrEmpty
         $Modules | Should -Not -BeNullOrEmpty
