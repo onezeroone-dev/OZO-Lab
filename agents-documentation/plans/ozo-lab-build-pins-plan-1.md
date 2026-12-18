@@ -21,4 +21,4 @@ Approved by the human 2026-12-18. Phase 4 step 4 of
 
 ## Progress
 
-- 2026-12-18: plan approved; step 1 started.
+- 2026-12-18: plan approved; step 1 done (static 220/220 on 7 and 5.1). Waiting for the human to rebuild the AD lab (step 2).

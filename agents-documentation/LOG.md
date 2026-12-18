@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-18 (consultant: build pins bumped for v2.1.0)
+
+- Agents: the consultant.
+- Plan `plans/ozo-lab-build-pins-plan-1.md` approved by the human: DC pins OZO 1.10.0, OZOFiles 1.3.0, OZOStrings 1.5.0 (new), the two AD scripts 1.0.1; client OZO 1.10.0; both event-log setup 1.1.0; NTFSSecurity held at 4.2.6. Static test requirements table, README pin table, CHANGELOG 2.1.0 rows.
+- Static suite 220/220 on 7 and 5.1. The builds already treat a nonzero exit from the event-log setup script as warn (DC) or error (client), so no logic changed.
+- The human chose to rebuild the VMs (not delete the dev modules) and does the rebuild; next is plan step 2.
+
 ## 2026-12-13 (consultant: v2.0.0 released)
 
 - Agents: the consultant.

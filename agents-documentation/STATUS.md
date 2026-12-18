@@ -30,6 +30,7 @@ None.
 
 ## Next steps
 
+0. **v2.1.0 in progress (2026-12-18):** follow `plans/ozo-lab-build-pins-plan-1.md`. Step 1 (pins) is done on `development`. **Step 2: the human rebuilds the AD lab** from a `git archive` of `development` (only the DC and client; Linux unchanged); then Linny checks the DC and Pshelly the client (plan step 2 lists the checks), then Contesta, `merge-release` v2.1.0, then Implement-Prerequisites 1.0.2 pins.
 1. **Released v2.0.0 on 2026-12-13** (immutable;
    https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.0.0). The tag's
    commit, `fa926cf2b1cc5788b359ee3642ac100ddc12e09f`, goes into
