@@ -2,6 +2,14 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-19 (consultant: v2.1.0 released)
+
+- Agents: the consultant, Pshelly (ABE fix D28; tests), Commela (wording), Contesta (three runs).
+- The human: the DC directory was empty because the optional steps weren't run (no defect); fold ABE into v2.1.0, keep release first with the fix non-fatal.
+- Contesta: 220 green with gaps (pins; mutants P1-P10, README drift survived) -> gaps filled -> 229 green with gaps (A1-A21, P8-P9b, R1-R7; A20 survived) -> fixed -> **229/229 green and sound at 08f1ced** (E0-E16; E14 survived, below). Mutant definitions are in her reports as summarised here; next time keep a list in `Tests/` or here.
+- **Released v2.1.0:** PR #6, squash `5cdc0b7`, https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.0. `development` rebuilt from `main`.
+- Open, Low (Pshelly, next cycle): E14, no test checks `New-DfsnRoot`'s arguments (`-Type DomainV2`, path, target, `-ErrorAction Stop`); the client D15 scheduled-task stubs still use "stub only when missing" (dead code on Windows; inconsistent only).
+
 ## 2026-12-19 (consultant: public-path rebuild checked; release-first order)
 
 - Agents: the consultant, Linny (DC), Pshelly (client).
