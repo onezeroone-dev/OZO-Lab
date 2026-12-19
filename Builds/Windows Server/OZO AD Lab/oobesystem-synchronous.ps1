@@ -25,15 +25,16 @@ $GalleryModules = [Ordered]@{
     "DSACL"        = "1.0.0"
     "ImportExcel"  = "7.8.10"
     "NTFSSecurity" = "4.2.6"
-    "OZO"          = "1.9.1"
+    "OZO"          = "1.10.0"
     "OZOAD"        = "1.1.1"
-    "OZOFiles"     = "1.2.0"
+    "OZOFiles"     = "1.3.0"
     "OZOLogger"    = "1.2.1"
+    "OZOStrings"   = "1.5.0"
 }
 $GalleryScripts = [Ordered]@{
-    "ozo-ad-manage-delegations"            = "1.0.0"
-    "ozo-ad-manage-directory-objects"      = "1.0.0"
-    "ozo-windows-event-log-provider-setup" = "1.0.1"
+    "ozo-ad-manage-delegations"            = "1.0.1"
+    "ozo-ad-manage-directory-objects"      = "1.0.1"
+    "ozo-windows-event-log-provider-setup" = "1.1.0"
 }
 # Set the code-signing certificates allowed to sign the scripts this build runs; subject and issuer must both match
 $AllowedSigners = @(
@@ -398,6 +399,29 @@ Function Wait-OZOLabDfsnRoot {
     Throw ("The DFS Namespace service didn't accept the root \\contoso.com\Share within " + $TimeoutMinutes + " minutes (" + $Try + " tries).")
 }
 
+# Enable-OZOLabShareAccessBasedEnumeration function
+Function Enable-OZOLabShareAccessBasedEnumeration {
+    # Turns on access-based enumeration (ABE) for the \\contoso.com\Share namespace, then for its root share, because the 2026-12-19 build had both off although the share is created with ABE; never throws, so the worst case is ABE off and the stage still counts as done (D28)
+    # Try to turn on ABE for the namespace, the way Microsoft documents for a DFS namespace
+    Try {
+        Set-DfsnRoot -Path "\\contoso.com\Share" -EnableAccessBasedEnumeration $true -Confirm:$false -ErrorAction Stop | Out-Null
+        # Success; say so
+        Write-Host "Access-based enumeration is on for the namespace \\contoso.com\Share."
+    } Catch {
+        # Failure; warn and carry on
+        Write-Warning -Message ("Couldn't turn on access-based enumeration for the namespace \\contoso.com\Share, so it's left as it was: " + $_.Exception.Message)
+    }
+    # Try to turn on ABE for the root share too, after the namespace in case the DFS Namespace service rewrote it; this covers the files in C:\Share itself
+    Try {
+        Set-SmbShare -Name "Share" -FolderEnumerationMode "AccessBased" -Force -ErrorAction Stop
+        # Success; say so
+        Write-Host "Access-based enumeration is on for the share \\dc.contoso.com\Share."
+    } Catch {
+        # Failure; warn and carry on
+        Write-Warning -Message ("Couldn't turn on access-based enumeration for the share \\dc.contoso.com\Share, so it's left as it was: " + $_.Exception.Message)
+    }
+}
+
 # Invoke-OZOLabFirstBoot function
 Function Invoke-OZOLabFirstBoot {
     # First stage: base settings, pinned Gallery installs, the event log provider and the forest
@@ -531,6 +555,8 @@ Function Invoke-OZOLabSecondBoot {
     Start-Service -Name Dfs
     # Add the domain-based DFS root, waiting until the DFS Namespace service accepts it
     Wait-OZOLabDfsnRoot
+    # Turn access-based enumeration on for the namespace and its root share, whether the root was just created or already existed; only warns on failure
+    Enable-OZOLabShareAccessBasedEnumeration
     # Take the domain's time from public NTP servers rather than the Hyper-V host, if NTP gets out
     Set-OZOLabTimeSource
     # Record that the second stage is done

@@ -14,11 +14,11 @@ Param ()
 
 # Set the pinned PowerShell Gallery versions; bump them deliberately and test, never float
 $GalleryModules = [Ordered]@{
-    "OZO"       = "1.9.1"
+    "OZO"       = "1.10.0"
     "OZOLogger" = "1.2.1"
 }
 $GalleryScripts = [Ordered]@{
-    "ozo-windows-event-log-provider-setup" = "1.0.1"
+    "ozo-windows-event-log-provider-setup" = "1.1.0"
 }
 # Set the code-signing certificates allowed to sign the scripts this build runs; subject and issuer must both match
 $AllowedSigners = @(

@@ -193,3 +193,43 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives rejected:** the earlier sentence ("generally considered incompatible within one binary, so the installed VM builds or installs the ZFS module separately") implied a design choice made for the licence and stated a contested question as settled. A registered-trademark sign on the Linux line (the Linux Foundation's exact form) would make the README non-ASCII, which Windows PowerShell 5.1 and older editors misread (the human: only if it reads correctly everywhere). Renaming "OZO Linux Lab" or taking the Linux Foundation's free sublicence: the human judged the name a description, not a product name.
 - **Not added:** an OpenZFS trademark line; Lawra couldn't verify the owner. The generic non-affiliation sentence covers it.
 - **Revisit if:** the builds start shipping OpenZFS in the ISOs or the repo, the lab publishes VM images, or the OpenZFS mark's owner is confirmed.
+
+## D27: v2.1.0 is released before a real build runs it (2026-12-19)
+
+- **Decision (the human):** release v2.1.0 and Implement-Prerequisites 1.0.2
+  first, then the human rebuilds the AD lab once by the public path (Gallery
+  scripts, the write-up). That build tests the new pins and the public path
+  together. Replaces build-pins plan step 2's `git archive` build.
+- **Why:** the human's 2026-12-19 rebuild by the public path correctly built
+  v2.0.0 (the only release), so it couldn't test the development pins; a
+  second, developer-only build adds a step the public never takes.
+- **Accepted cost:** the tag is immutable before a real build. Safeguards:
+  static suite 220/220 on 7 and 5.1; every pin is a published, verified
+  Gallery version. A fault found by the rebuild means v2.1.1.
+- **Revisit if:** a release ever changes build logic beyond pins (then a dev
+  build first is worth its cost).
+
+## D28: ABE is turned back on after the DFS root, and a failure only warns (2026-12-19)
+
+- **Decision (the human chose the release and the non-fatal rule; Pshelly
+  built it):** stage 2 of the DC build calls
+  `Enable-OZOLabShareAccessBasedEnumeration` right after
+  `Wait-OZOLabDfsnRoot`, including when the root already existed:
+  `Set-DfsnRoot -EnableAccessBasedEnumeration $true` on
+  `\\contoso.com\Share`, then `Set-SmbShare -FolderEnumerationMode
+  AccessBased -Force` on `Share`. Each is in its own `Try`; a failure writes
+  a warning and the stage carries on, so the worst case is ABE off, as in
+  v2.0.0, and `Step-OZOLabAttempt` doesn't count a failed stage. Both calls
+  are idempotent on a rerun.
+- **Why:** Linny found ABE off on both the share and the namespace after the
+  2026-12-19 build (KNOWLEDGE.md), though the share is created with ABE.
+  Microsoft Learn documents the namespace setting (`Set-DfsnRoot`,
+  `dfsutil property abe`) for namespaces and share ABE for the files in a
+  shared folder; it doesn't say whether the DFS Namespace service rewrites
+  the root share's setting (that it does is **Inferred**). Setting the share
+  second leaves both on either way.
+- **Release:** goes into v2.1.0 before a real build runs it, per D27; this
+  non-fatal rule is the mitigation the human asked for.
+- **Revisit if:** the rebuild shows a warning, either setting off, or the
+  share flipping back after a Dfs restart or reboot (then drop the share
+  step, or set it after each start).

@@ -86,6 +86,40 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
 - Seen and diagnosed by Linny: `\\contoso.com\Share` creation failed with MI RESULT 4 about 6 minutes after the promotion boot, succeeded ~15 minutes later unchanged; details in `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, "DFS Namespace after a fresh build (2026-12-08)". Fix D14 (Pshelly): `Wait-OZOLabDfsnRoot`. The transcript line `The DFS root \\contoso.com\Share exists after N tries.` measures the delay: record N at the next rebuild. Not yet run in a build.
 - Tests (Pshelly, 2026-12-08): 3 for D14 (call site and order; behaviour: fails twice then succeeds, one Dfs restart, logs; behaviour: `Get-Date` jumps 11 min per call, expects the throw with `20 minutes (2 tries)`), 2 for D15 (call guarded by ` -eq True` and before the restart plan; behaviour with the real `New-ScheduledTask*` object builders and a mocked `Register-ScheduledTask`: boot trigger, `PT2M`, SYSTEM, decoded command unregisters before `shutdown`, rerun registers nothing), plus a new restart-message case. 11 fail on the old scripts (exit 11); 114/114 on 7 and 5.1, exit 0. The D15 behaviour test needs the ScheduledTasks module (Windows).
 
+- **2026-12-19, v2.0.0 by the public path:** 27 tries, about 13 minutes
+  (26 on 2026-12-13). **Verified** (DC transcript).
+- **ABE is off on `\\contoso.com\Share` after the build** although stage 2
+  creates the share with `-FolderEnumerationMode AccessBased`: the share
+  reads Unrestricted and `Get-DfsnRoot` has no ABE flag. **Verified**
+  2026-12-19 (Linny). Cause **Inferred**: creating the domain root resets
+  it. Whether earlier builds had ABE: unknown.
+- **ABE fix (D28, Pshelly, 2026-12-19), Unverified in a build:** stage 2
+  calls `Enable-OZOLabShareAccessBasedEnumeration` right after
+  `Wait-OZOLabDfsnRoot` (including when the root already existed): first
+  `Set-DfsnRoot -Path \\contoso.com\Share -EnableAccessBasedEnumeration
+  $true`, then `Set-SmbShare -Name Share -FolderEnumerationMode AccessBased
+  -Force`, each in its own `Try`; a failure is a `Write-Warning` and the
+  stage carries on. Microsoft Learn ("Enable access-based enumeration on a
+  namespace"; `Set-DfsnRoot`) documents the namespace setting as the way to
+  turn ABE on for a namespace, and share-level ABE for the files inside
+  folder targets; it doesn't say whether the DFS Namespace service rewrites
+  the root share's own setting. That it does (and so reset it) is
+  **Inferred**; the share is set second, so both end on either way.
+  **At the rebuild, check on dc:** `(Get-SmbShare -Name Share).FolderEnumerationMode`
+  is `AccessBased`; `(Get-DfsnRoot -Path \\contoso.com\Share).Flags`
+  includes `AccessBased Enumeration` (exact flag text **Unverified**); the
+  transcript has both "Access-based enumeration is on ..." lines and no
+  "Couldn't turn on access-based enumeration" warning; and whether a
+  `Restart-Service Dfs` or a reboot leaves both on (if the share flips back
+  to Unrestricted after a reboot, the service does rewrite it, and only the
+  namespace setting matters).
+- Tests (Pshelly, 2026-12-19): 7 for D28 (call site after
+  `Wait-OZOLabDfsnRoot` as a top-level stage statement, no setters in the
+  stage; both setters with `-ErrorAction Stop`, `-Confirm:$false`/`-Force`;
+  namespace before share; each failing warns without throwing; both failing;
+  rerun). Red on the old script: 7 failed, exit 8. 227/227 on 7.6.11 and
+  5.1, exit 0.
+
 ## Client final restart (D15, 2026-12-08)
 
 - Task `OZO AD Lab Final Restart`, marker `C:\ProgramData\OZO AD Lab\final-restart-registered.done`. Not yet run in a build: check at the next client build that the task fires ~2 min after the first restart, removes itself, and the client comes back once more. Whether autologon still happens after the extra restart (`LogonCount` 1) is **unverified**.

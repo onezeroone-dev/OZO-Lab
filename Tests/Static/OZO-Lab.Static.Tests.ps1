@@ -269,6 +269,14 @@ Describe "Server build" {
         $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1"
         $Oobe = Get-Content -LiteralPath $OobePath -Raw
         $OobeAst = Get-TestAst -Path $OobePath
+        # Always stub the DHCP Server and DFS Namespace cmdlets the waits call, with the parameters they use, whether or not their modules are installed; a function wins over a cmdlet, so the mocks wrap these stubs and never the real module (or its WinPSCompat proxy on PowerShell 7)
+        $null = New-Item -Path "Function:\script:Get-DhcpServerSetting" -Value { [CmdletBinding()] Param () } -Force
+        $null = New-Item -Path "Function:\script:Get-DfsnRoot" -Value { [CmdletBinding()] Param ([String]$Path) } -Force
+        $null = New-Item -Path "Function:\script:New-DfsnRoot" -Value { [CmdletBinding()] Param ([String]$TargetPath, [String]$Type, [String]$Path) } -Force
+    }
+    AfterAll {
+        # Remove the stubs so no later test resolves these names to them
+        Remove-Item -Path "Function:\script:Get-DhcpServerSetting", "Function:\script:Get-DfsnRoot", "Function:\script:New-DfsnRoot" -ErrorAction SilentlyContinue
     }
     It "installs the DFS Namespaces role in the specialize pass" {
         $Specialize | Should -Match 'Install-WindowsFeature FS-DFS-Namespace -IncludeManagementTools'
@@ -328,7 +336,6 @@ Describe "Server build" {
         # Load the function itself and run it with stubs: the server never answers, and the clock passes the deadline after the first try
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDhcpServer" }, $true)
         $null = New-Item -Path "Function:\script:Wait-OZOLabDhcpServer" -Value $Function.Body.GetScriptBlock() -Force
-        If ($null -eq (Get-Command -Name Get-DhcpServerSetting -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Get-DhcpServerSetting" -Value { Param () } -Force }
         $script:Clock = [DateTime]"2026-01-01T00:00:00"
         Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
         Mock -CommandName Get-Service -MockWith { throw "The RPC server is unavailable" }
@@ -351,7 +358,6 @@ Describe "Server build" {
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
         $Function | Should -Not -BeNullOrEmpty
         $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         $script:Calls = 0
         Mock -CommandName Get-DfsnRoot -MockWith { $null }
         Mock -CommandName New-DfsnRoot -MockWith { $script:Calls++; If ($script:Calls -lt 3) { throw "One or more parameter values passed to the method were invalid." } }
@@ -368,7 +374,6 @@ Describe "Server build" {
     It "regression: Wait-OZOLabDfsnRoot throws when the root isn't accepted by the deadline (D14)" {
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
         $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         $script:Clock = [DateTime]"2026-01-01T00:00:00"
         Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
         Mock -CommandName Get-DfsnRoot -MockWith { $null }
@@ -384,11 +389,10 @@ Describe "Server build" {
     }
     Context "Wait-OZOLabDfsnRoot paths (D14)" {
         BeforeAll {
-            # Load the function from the server script; stub the DFS Namespace cmdlets where the module is missing, so they can be mocked
+            # Load the function from the server script; the DFS Namespace stubs come from the Describe block
             $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
             If ($null -eq $Function) { Throw "The server script has no Wait-OZOLabDfsnRoot function." }
             $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-            ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         }
         BeforeEach {
             Mock -CommandName Get-DfsnRoot -MockWith { $null }
@@ -431,6 +435,86 @@ Describe "Server build" {
             Should -Invoke -CommandName New-DfsnRoot -Times 1 -Exactly
             Should -Invoke -CommandName Get-DfsnRoot -Times 3 -Exactly
             Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like "*exists after 2 tries*" }
+        }
+    }
+    It "turns access-based enumeration back on right after Wait-OZOLabDfsnRoot, unconditionally, in the second stage (D28)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabSecondBoot" }, $true)
+        $Wait = @(Get-TestCommand -Ast $Function -Name "Wait-OZOLabDfsnRoot")
+        $Enable = @(Get-TestCommand -Ast $Function -Name "Enable-OZOLabShareAccessBasedEnumeration")
+        $Enable.Count | Should -Be 1
+        $Wait.Count | Should -Be 1
+        $Wait[0].Extent.StartOffset | Should -BeLessThan $Enable[0].Extent.StartOffset
+        # A top-level statement of the stage (not inside an If), so it runs whether the root was just created or already existed
+        $Enable[0].Parent.Parent | Should -Be $Function.Body.EndBlock
+        # The statement immediately after the wait, so nothing (above all the stage-2 marker write) can come between them
+        $Statements = @($Function.Body.EndBlock.Statements)
+        $WaitIndex = [Array]::IndexOf($Statements, $Wait[0].Parent)
+        $WaitIndex | Should -BeGreaterOrEqual 0 -Because "Wait-OZOLabDfsnRoot is a top-level statement of the stage"
+        $WaitIndex | Should -BeLessThan ($Statements.Count - 1)
+        [Object]::ReferenceEquals($Statements[$WaitIndex + 1], $Enable[0].Parent) | Should -BeTrue -Because "the ABE call must come right after Wait-OZOLabDfsnRoot"
+        # Before the stage-2 marker write, so a restart between them can't skip ABE for good
+        $Marker = @(Get-TestCommand -Ast $Function -Name "New-Item" | Where-Object { [String](Get-TestParameterValue -Command $_ -Name "Path") -eq '$ConfiguredMarker' })
+        $Marker.Count | Should -Be 1
+        $Enable[0].Extent.StartOffset | Should -BeLessThan $Marker[0].Extent.StartOffset
+        # The DFS and SMB setters are only in the helper, so the stage itself can't fail on them
+        @(Get-TestCommand -Ast $Function -Name @("Set-DfsnRoot", "Set-SmbShare")).Count | Should -Be 0
+    }
+    Context "Enable-OZOLabShareAccessBasedEnumeration (D28)" {
+        BeforeAll {
+            # Load the function from the server script
+            $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Enable-OZOLabShareAccessBasedEnumeration" }, $true)
+            If ($null -eq $Function) { Throw "The server script has no Enable-OZOLabShareAccessBasedEnumeration function." }
+            $null = New-Item -Path "Function:\script:Enable-OZOLabShareAccessBasedEnumeration" -Value $Function.Body.GetScriptBlock() -Force
+            # Always stub the DFS Namespace and SMB cmdlets with the parameters the helper uses, whether or not their modules are installed; a function wins over a cmdlet, so the mocks wrap these stubs and never the real module (or its WinPSCompat proxy on PowerShell 7)
+            $null = New-Item -Path "Function:\script:Set-DfsnRoot" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String]$Path, [Boolean]$EnableAccessBasedEnumeration) } -Force
+            $null = New-Item -Path "Function:\script:Set-SmbShare" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String[]]$Name, [String]$FolderEnumerationMode, [Switch]$Force) } -Force
+        }
+        AfterAll {
+            # Remove the stubs so no later test resolves Set-DfsnRoot or Set-SmbShare to them
+            Remove-Item -Path "Function:\script:Set-DfsnRoot", "Function:\script:Set-SmbShare" -ErrorAction SilentlyContinue
+        }
+        BeforeEach {
+            Mock -CommandName Set-DfsnRoot -MockWith { }
+            Mock -CommandName Set-SmbShare -MockWith { }
+            Mock -CommandName Write-Host -MockWith { }
+            Mock -CommandName Write-Warning -MockWith { }
+        }
+        It "turns ABE on for the namespace and its root share, without a prompt, and warns about nothing" {
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Set-DfsnRoot -Times 1 -Exactly -ParameterFilter { $Path -eq "\\contoso.com\Share" -and $EnableAccessBasedEnumeration -eq $true -and $PesterBoundParameters.ErrorAction -eq "Stop" -and $PesterBoundParameters.Confirm -eq $false }
+            Should -Invoke -CommandName Set-SmbShare -Times 1 -Exactly -ParameterFilter { @($Name) -contains "Share" -and [String]$FolderEnumerationMode -eq "AccessBased" -and $Force -eq $true -and $PesterBoundParameters.ErrorAction -eq "Stop" }
+            Should -Invoke -CommandName Write-Warning -Times 0 -Exactly
+        }
+        It "sets the namespace before the share, because the DFS Namespace service may rewrite the root share's setting" {
+            $script:Order = [System.Collections.Generic.List[String]]::new()
+            Mock -CommandName Set-DfsnRoot -MockWith { $script:Order.Add("Set-DfsnRoot") }
+            Mock -CommandName Set-SmbShare -MockWith { $script:Order.Add("Set-SmbShare") }
+            Enable-OZOLabShareAccessBasedEnumeration
+            ($script:Order -join ",") | Should -Be "Set-DfsnRoot,Set-SmbShare"
+        }
+        It "warns and doesn't throw when Set-DfsnRoot fails, and still sets the share" {
+            Mock -CommandName Set-DfsnRoot -MockWith { throw "Access is denied." }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*namespace \\contoso.com\Share*left as it was*Access is denied.*" }
+            Should -Invoke -CommandName Set-SmbShare -Times 1 -Exactly
+        }
+        It "warns and doesn't throw when Set-SmbShare fails" {
+            Mock -CommandName Set-SmbShare -MockWith { throw "The share doesn't exist." }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*share \\dc.contoso.com\Share*left as it was*The share doesn't exist.*" }
+        }
+        It "doesn't throw even when both fail, so stage 2 isn't counted as failed" {
+            Mock -CommandName Set-DfsnRoot -MockWith { throw "boom 1" }
+            Mock -CommandName Set-SmbShare -MockWith { throw "boom 2" }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 2 -Exactly
+        }
+        It "is idempotent: a rerun sets the same values again and warns about nothing" {
+            Enable-OZOLabShareAccessBasedEnumeration
+            Enable-OZOLabShareAccessBasedEnumeration
+            Should -Invoke -CommandName Set-DfsnRoot -Times 2 -Exactly -ParameterFilter { $EnableAccessBasedEnumeration -eq $true }
+            Should -Invoke -CommandName Set-SmbShare -Times 2 -Exactly -ParameterFilter { [String]$FolderEnumerationMode -eq "AccessBased" }
+            Should -Invoke -CommandName Write-Warning -Times 0 -Exactly
         }
     }
     It "chooses the stage from markers and the domain role, not from the transcript" {
@@ -477,6 +561,20 @@ Describe "Server build" {
         } Finally {
             $Env:COMPUTERNAME = $Saved
         }
+    }
+    It "warns, without failing the stage, when the event log provider setup script exits with a non-zero code" {
+        $Run = @(Get-TestCommand -Ast $OobeAst -Name "powershell.exe" | Where-Object { $_.Extent.Text -match '-File \$EventLogSetupPath$' })
+        $Run.Count | Should -Be 1
+        # The statement right after the call, in the same block, must check the exit code
+        $Statements = @($Run[0].Parent.Parent.Statements)
+        $Index = [Array]::IndexOf($Statements, $Run[0].Parent)
+        $Index | Should -BeGreaterThan -1
+        $Check = $Statements[$Index + 1]
+        $Check | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst])
+        $Check.Clauses[0].Item1.Extent.Text | Should -Be '$LASTEXITCODE -ne 0'
+        @(Get-TestCommand -Ast $Check.Clauses[0].Item2 -Name "Write-Warning").Count | Should -Be 1
+        # A failed setup is logged, not retried: no throw
+        $Check.Clauses[0].Item2.Find({ Param($Node) $Node -is [System.Management.Automation.Language.ThrowStatementAst] }, $true) | Should -BeNullOrEmpty
     }
     It "runs the DHCP cmdlets against the local server, not a hard-coded name" {
         $Oobe | Should -Not -Match '-ComputerName\s+"dc\.contoso\.com"'
@@ -726,6 +824,34 @@ Describe "Both builds" {
             (Get-TestPinTable -Ast $ClientAst -VariableName $Shared[0]).Keys | Should -Contain $Shared[1]
         }
     }
+    It "match README's pinned software table: the same items, versions and builds" {
+        # README's rows as "item|version|installed on", from the "### Pinned software" heading to the next heading; -Encoding UTF8 because 5.1 reads a file without a BOM as ANSI
+        $Readme = @(Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "README.md") -Encoding UTF8)
+        $Start = [Array]::IndexOf($Readme, "### Pinned software")
+        $Start | Should -BeGreaterThan -1
+        $Rows = [System.Collections.Generic.List[String]]::new()
+        ForEach ($Line in $Readme[($Start + 1)..($Readme.Count - 1)]) {
+            If ($Line -match '^#') { Break }
+            If ($Line -match '^\|([^|]+)\|([^|]+)\|([^|]+)\|$' -and $Matches[1].Trim() -ne "Item" -and $Matches[1] -notmatch '^-+$') { $Rows.Add($Matches[1].Trim() + "|" + $Matches[2].Trim() + "|" + $Matches[3].Trim()) }
+        }
+        # The rows the scripts call for: every pinned module and script, "Both" if both builds pin it, "Domain controller" if only the server does
+        $Expected = [System.Collections.Generic.List[String]]::new()
+        ForEach ($TableName in "GalleryModules", "GalleryScripts") {
+            $ServerTable = Get-TestPinTable -Ast $ServerAst -VariableName $TableName
+            $ClientTable = Get-TestPinTable -Ast $ClientAst -VariableName $TableName
+            ForEach ($Name in $ServerTable.Keys) { $Expected.Add($Name + "|" + $ServerTable[$Name] + "|" + $(If ($ClientTable.ContainsKey($Name)) { "Both" } Else { "Domain controller" })) }
+            ForEach ($Name in @($ClientTable.Keys | Where-Object { $ServerTable.ContainsKey($_) -eq $false })) { $Expected.Add($Name + "|" + $ClientTable[$Name] + "|Client") }
+        }
+        # The NuGet provider isn't a Gallery item; both builds pin it in $NuGetProviderVersion
+        $NuGetVersions = @(
+            (Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\specialize-synchronous.ps1")),
+            $ClientAst
+        ) | ForEach-Object { $_.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$NuGetProviderVersion' }, $true).Right.Extent.Text.Trim('"') }
+        $NuGetVersions[1] | Should -Be $NuGetVersions[0]
+        $Expected.Add("NuGet package provider|" + $NuGetVersions[0] + "|Both")
+        $Rows.Count | Should -BeGreaterThan 0
+        (@($Rows | Sort-Object) -join "`n") | Should -BeExactly (@($Expected | Sort-Object) -join "`n")
+    }
     It "pin every Gallery module that the pinned scripts require, at that version or later, in the <_> build" -ForEach @("Server", "Client") {
         $Ast = If ($_ -eq "Server") { $ServerAst } Else { $ClientAst }
         $Modules = Get-TestPinTable -Ast $Ast -VariableName "GalleryModules"
@@ -733,9 +859,12 @@ Describe "Both builds" {
         # Each pinned script's Gallery modules and minimum versions, copied from the #Requires lines of that exact release; the build installs no dependencies, so a missing or older module breaks the script
         # The modules that come with Windows (ActiveDirectory, DFSN, DFSR, GroupPolicy) aren't listed. When raising a script's pin, read the new release's #Requires lines and replace its entry here
         $Requirements = @{
-            "ozo-ad-manage-delegations 1.0.0"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1" }
-            "ozo-ad-manage-directory-objects 1.0.0"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.9.1"; "OZOLogger" = "1.2.1" }
-            "ozo-windows-event-log-provider-setup 1.0.1" = @{}
+            "ozo-ad-manage-delegations 1.0.1"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
+            "ozo-ad-manage-directory-objects 1.0.1"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
+            "ozo-windows-event-log-provider-setup 1.1.0" = @{}
+            # runtime: a module the release installs itself when it runs, at that exact version; event-log setup 1.1.0 installs OZOLogger 1.2.1 and checks its hashes, so a different pin
+            # would leave both versions installed after Remove-OZOLabUnpinnedModule has run. The pin must be equal. When raising the setup script's pin, read the new release and replace this entry
+            "ozo-windows-event-log-provider-setup 1.1.0 runtime" = @{ "OZOLogger" = "1.2.1" }
         }
         $Scripts | Should -Not -BeNullOrEmpty
         $Modules | Should -Not -BeNullOrEmpty
@@ -747,6 +876,12 @@ Describe "Both builds" {
                 $Modules.Keys | Should -Contain $Module -Because ($Release + " requires it")
                 [Version]$Modules[$Module] | Should -BeGreaterOrEqual ([Version]$Requirements[$Release][$Module]) -Because ($Release + " requires at least that version of " + $Module)
             }
+        }
+        # The event log provider setup script installs OZOLogger itself; a raised setup pin without a runtime entry fails here
+        $Runtime = "ozo-windows-event-log-provider-setup " + $Scripts["ozo-windows-event-log-provider-setup"] + " runtime"
+        $Requirements.Keys | Should -Contain $Runtime -Because "this test must list the modules that the pinned setup script installs when it runs"
+        ForEach ($Module in $Requirements[$Runtime].Keys) {
+            $Modules[$Module] | Should -Be $Requirements[$Runtime][$Module] -Because ($Runtime + " installs exactly that version of " + $Module)
         }
     }
     It "remove unpinned versions of the pinned modules with Uninstall-Module, after installing the pinned scripts (M2 item 2), in the <_> build" -ForEach @("Server", "Client") {

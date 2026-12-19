@@ -2,6 +2,25 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-19 (consultant: public-path rebuild checked; release-first order)
+
+- Agents: the consultant, Linny (DC), Pshelly (client).
+- The human rebuilt the AD lab from the Gallery scripts and the write-up; Implement-Prerequisites 1.0.1 downloaded v2.0.0 (`fa926cf`), so the build has v2.0.0 pins. Linny and Pshelly, read-only: both VMs match tag v2.0.0 by SHA-256, exact pins, signatures valid, every stage done, DFS root after 27 tries.
+- Found: ABE off on `\\contoso.com\Share` (KNOWLEDGE.md); event-log setup 1.0.1's false "OZOLogger not available" (fixed in 1.1.0); DC directory unpopulated though the human ran the optional steps (asked).
+- The human chose release first, then rebuild (D27); plan updated. Linux twins not installed (ISO access; global OZO Lab STATUS step 6).
+
+## 2026-12-18 (consultant: build pins bumped for v2.1.0)
+
+- Agents: the consultant.
+- Plan `plans/ozo-lab-build-pins-plan-1.md` approved by the human: DC pins OZO 1.10.0, OZOFiles 1.3.0, OZOStrings 1.5.0 (new), the two AD scripts 1.0.1; client OZO 1.10.0; both event-log setup 1.1.0; NTFSSecurity held at 4.2.6. Static test requirements table, README pin table, CHANGELOG 2.1.0 rows.
+- Static suite 220/220 on 7 and 5.1. The builds already treat a nonzero exit from the event-log setup script as warn (DC) or error (client), so no logic changed.
+- The human chose to rebuild the VMs (not delete the dev modules) and does the rebuild; next is plan step 2.
+
+## 2026-12-13 (consultant: v2.0.0 released)
+
+- Agents: the consultant.
+- CHANGELOG: every 2.0.0 row dated 2026-Dec-13 (the human). PR #5 squash-merged (merge commit `fa926cf2b1cc5788b359ee3642ac100ddc12e09f`); release v2.0.0 (immutable): https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.0.0. `development` rebuilt from `main`.
+
 ## 2026-12-13 (consultant: pre-release legal pass; handoff)
 
 - Agents: the consultant, Lawra, Commela.
