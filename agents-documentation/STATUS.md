@@ -17,9 +17,10 @@ the new pins; Linny and Pshelly checked it read-only and it built correctly
 plan's order is now step 3, step 4, then step 2 by the public path.
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
-equivalent, 220/220 (2026-12-18, after the pins); Linux
+equivalent, 229/229 (2026-12-19, after the ABE fix and Contesta's gap tests); Linux
 `pwsh -NoProfile -File ./Tests/Invoke-LinuxTests.ps1`, 319 + 326. Contesta's
-last audit: 2026-12-13, green and sound (before the pin change).
+last audit: 2026-12-19, green with Low gaps (pins only, 220); the gaps are
+now filled; her official pre-tag run of the 229 is next.
 
 ## Blocker
 
@@ -43,11 +44,11 @@ None.
    in `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, "2026-12-19 build
    checks"). Expect no "OZOLogger not available" event (fixed in event-log
    setup 1.1.0) and a 20 MB log. A fault means v2.1.1.
-4. **ABE on `\\contoso.com\Share` (should fix, Pshelly):** off after the
-   build (KNOWLEDGE.md). Idea: `Set-DfsnRoot -Path \\contoso.com\Share
-   -EnableAccessBasedEnumeration $true` after `Wait-OZOLabDfsnRoot`; check
-   Microsoft Learn first; add a static test. For v2.1.1 or later; ask the
-   human whether it waits.
+4. **ABE on `\\contoso.com\Share`: fixed for v2.1.0 (D28, Pshelly;
+   wording by Commela).** The human folded it into v2.1.0 and kept release
+   first (D27) with the fix non-fatal. Unverified in a build: Linny checks
+   it at the rebuild (KNOWLEDGE.md lists the checks, including whether a
+   Dfs restart flips the share back).
 5. **Optional, Linny:** Contesta's Low notes (LOG.md, 2026-12-13): an
    AlmaLinux once-only check for the log line (LA9); loosen pscheck's tag
    regex (`Tests/Linux/Debian/pscheck.py:285`).
@@ -62,9 +63,9 @@ None.
 
 ## Open questions
 
-- **For the human:** the DC's directory is unpopulated (3 users, 3 OUs) and
-  shows no trace of the optional directory-objects and delegations steps you
-  ran. Where were they run, and what did they print?
+- Answered (the human, 2026-12-19): the DC's directory was unpopulated
+  because the optional directory-objects and delegations steps were never
+  run, only planned. No defect. Run them at the next rebuild (plan step 2).
 - Not scheduled (Linny, outside scope): firewall off on both VMs
   (documented in SECURITY.md); DomainMode/ForestMode 7; `krbtgt` and
   Administrator moved out of `CN=Users`; `Remove-NTFSAccess` may have no

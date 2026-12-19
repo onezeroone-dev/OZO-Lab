@@ -476,13 +476,13 @@ Describe "Server build" {
         It "warns and doesn't throw when Set-DfsnRoot fails, and still sets the share" {
             Mock -CommandName Set-DfsnRoot -MockWith { throw "Access is denied." }
             { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
-            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*namespace \\contoso.com\Share*stays off*Access is denied.*" }
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*namespace \\contoso.com\Share*left as it was*Access is denied.*" }
             Should -Invoke -CommandName Set-SmbShare -Times 1 -Exactly
         }
         It "warns and doesn't throw when Set-SmbShare fails" {
             Mock -CommandName Set-SmbShare -MockWith { throw "The share doesn't exist." }
             { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
-            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*share \\dc.contoso.com\Share*stays off*The share doesn't exist.*" }
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*share \\dc.contoso.com\Share*left as it was*The share doesn't exist.*" }
         }
         It "doesn't throw even when both fail, so stage 2 isn't counted as failed" {
             Mock -CommandName Set-DfsnRoot -MockWith { throw "boom 1" }
@@ -542,6 +542,20 @@ Describe "Server build" {
         } Finally {
             $Env:COMPUTERNAME = $Saved
         }
+    }
+    It "warns, without failing the stage, when the event log provider setup script exits with a non-zero code" {
+        $Run = @(Get-TestCommand -Ast $OobeAst -Name "powershell.exe" | Where-Object { $_.Extent.Text -match '-File \$EventLogSetupPath$' })
+        $Run.Count | Should -Be 1
+        # The statement right after the call, in the same block, must check the exit code
+        $Statements = @($Run[0].Parent.Parent.Statements)
+        $Index = [Array]::IndexOf($Statements, $Run[0].Parent)
+        $Index | Should -BeGreaterThan -1
+        $Check = $Statements[$Index + 1]
+        $Check | Should -BeOfType ([System.Management.Automation.Language.IfStatementAst])
+        $Check.Clauses[0].Item1.Extent.Text | Should -Be '$LASTEXITCODE -ne 0'
+        @(Get-TestCommand -Ast $Check.Clauses[0].Item2 -Name "Write-Warning").Count | Should -Be 1
+        # A failed setup is logged, not retried: no throw
+        $Check.Clauses[0].Item2.Find({ Param($Node) $Node -is [System.Management.Automation.Language.ThrowStatementAst] }, $true) | Should -BeNullOrEmpty
     }
     It "runs the DHCP cmdlets against the local server, not a hard-coded name" {
         $Oobe | Should -Not -Match '-ComputerName\s+"dc\.contoso\.com"'
@@ -791,6 +805,34 @@ Describe "Both builds" {
             (Get-TestPinTable -Ast $ClientAst -VariableName $Shared[0]).Keys | Should -Contain $Shared[1]
         }
     }
+    It "match README's pinned software table: the same items, versions and builds" {
+        # README's rows as "item|version|installed on", from the "### Pinned software" heading to the next heading; -Encoding UTF8 because 5.1 reads a file without a BOM as ANSI
+        $Readme = @(Get-Content -LiteralPath (Join-Path -Path $RepoRoot -ChildPath "README.md") -Encoding UTF8)
+        $Start = [Array]::IndexOf($Readme, "### Pinned software")
+        $Start | Should -BeGreaterThan -1
+        $Rows = [System.Collections.Generic.List[String]]::new()
+        ForEach ($Line in $Readme[($Start + 1)..($Readme.Count - 1)]) {
+            If ($Line -match '^#') { Break }
+            If ($Line -match '^\|([^|]+)\|([^|]+)\|([^|]+)\|$' -and $Matches[1].Trim() -ne "Item" -and $Matches[1] -notmatch '^-+$') { $Rows.Add($Matches[1].Trim() + "|" + $Matches[2].Trim() + "|" + $Matches[3].Trim()) }
+        }
+        # The rows the scripts call for: every pinned module and script, "Both" if both builds pin it, "Domain controller" if only the server does
+        $Expected = [System.Collections.Generic.List[String]]::new()
+        ForEach ($TableName in "GalleryModules", "GalleryScripts") {
+            $ServerTable = Get-TestPinTable -Ast $ServerAst -VariableName $TableName
+            $ClientTable = Get-TestPinTable -Ast $ClientAst -VariableName $TableName
+            ForEach ($Name in $ServerTable.Keys) { $Expected.Add($Name + "|" + $ServerTable[$Name] + "|" + $(If ($ClientTable.ContainsKey($Name)) { "Both" } Else { "Domain controller" })) }
+            ForEach ($Name in @($ClientTable.Keys | Where-Object { $ServerTable.ContainsKey($_) -eq $false })) { $Expected.Add($Name + "|" + $ClientTable[$Name] + "|Client") }
+        }
+        # The NuGet provider isn't a Gallery item; both builds pin it in $NuGetProviderVersion
+        $NuGetVersions = @(
+            (Get-TestAst -Path (Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\specialize-synchronous.ps1")),
+            $ClientAst
+        ) | ForEach-Object { $_.Find({ Param($Node) $Node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $Node.Left.Extent.Text -eq '$NuGetProviderVersion' }, $true).Right.Extent.Text.Trim('"') }
+        $NuGetVersions[1] | Should -Be $NuGetVersions[0]
+        $Expected.Add("NuGet package provider|" + $NuGetVersions[0] + "|Both")
+        $Rows.Count | Should -BeGreaterThan 0
+        (@($Rows | Sort-Object) -join "`n") | Should -BeExactly (@($Expected | Sort-Object) -join "`n")
+    }
     It "pin every Gallery module that the pinned scripts require, at that version or later, in the <_> build" -ForEach @("Server", "Client") {
         $Ast = If ($_ -eq "Server") { $ServerAst } Else { $ClientAst }
         $Modules = Get-TestPinTable -Ast $Ast -VariableName "GalleryModules"
@@ -801,6 +843,9 @@ Describe "Both builds" {
             "ozo-ad-manage-delegations 1.0.1"            = @{ "DSACL" = "1.0.0"; "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOAD" = "1.1.1"; "OZOFiles" = "1.2.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
             "ozo-ad-manage-directory-objects 1.0.1"      = @{ "ImportExcel" = "7.8.10"; "OZO" = "1.10.0"; "OZOLogger" = "1.2.1"; "OZOStrings" = "1.5.0" }
             "ozo-windows-event-log-provider-setup 1.1.0" = @{}
+            # runtime: a module the release installs itself when it runs, at that exact version; event-log setup 1.1.0 installs OZOLogger 1.2.1 and checks its hashes, so a different pin
+            # would leave both versions installed after Remove-OZOLabUnpinnedModule has run. The pin must be equal. When raising the setup script's pin, read the new release and replace this entry
+            "ozo-windows-event-log-provider-setup 1.1.0 runtime" = @{ "OZOLogger" = "1.2.1" }
         }
         $Scripts | Should -Not -BeNullOrEmpty
         $Modules | Should -Not -BeNullOrEmpty
@@ -812,6 +857,12 @@ Describe "Both builds" {
                 $Modules.Keys | Should -Contain $Module -Because ($Release + " requires it")
                 [Version]$Modules[$Module] | Should -BeGreaterOrEqual ([Version]$Requirements[$Release][$Module]) -Because ($Release + " requires at least that version of " + $Module)
             }
+        }
+        # The event log provider setup script installs OZOLogger itself; a raised setup pin without a runtime entry fails here
+        $Runtime = "ozo-windows-event-log-provider-setup " + $Scripts["ozo-windows-event-log-provider-setup"] + " runtime"
+        $Requirements.Keys | Should -Contain $Runtime -Because "this test must list the modules that the pinned setup script installs when it runs"
+        ForEach ($Module in $Requirements[$Runtime].Keys) {
+            $Modules[$Module] | Should -Be $Requirements[$Runtime][$Module] -Because ($Runtime + " installs exactly that version of " + $Module)
         }
     }
     It "remove unpinned versions of the pinned modules with Uninstall-Module, after installing the pinned scripts (M2 item 2), in the <_> build" -ForEach @("Server", "Client") {

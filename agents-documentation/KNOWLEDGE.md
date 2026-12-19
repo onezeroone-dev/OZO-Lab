@@ -95,7 +95,7 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
   it. Whether earlier builds had ABE: unknown.
 - **ABE fix (D28, Pshelly, 2026-12-19), Unverified in a build:** stage 2
   calls `Enable-OZOLabShareAccessBasedEnumeration` right after
-  `Wait-OZOLabDfsnRoot` (also when the root already existed): first
+  `Wait-OZOLabDfsnRoot` (including when the root already existed): first
   `Set-DfsnRoot -Path \\contoso.com\Share -EnableAccessBasedEnumeration
   $true`, then `Set-SmbShare -Name Share -FolderEnumerationMode AccessBased
   -Force`, each in its own `Try`; a failure is a `Write-Warning` and the
@@ -104,7 +104,7 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
   turn ABE on for a namespace, and share-level ABE for the files inside
   folder targets; it doesn't say whether the DFS Namespace service rewrites
   the root share's own setting. That it does (and so reset it) is
-  **Inferred**; the share is set second so either way both end on.
+  **Inferred**; the share is set second, so both end on either way.
   **At the rebuild, check on dc:** `(Get-SmbShare -Name Share).FolderEnumerationMode`
   is `AccessBased`; `(Get-DfsnRoot -Path \\contoso.com\Share).Flags`
   includes `AccessBased Enumeration` (exact flag text **Unverified**); the

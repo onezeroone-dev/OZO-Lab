@@ -401,22 +401,24 @@ Function Wait-OZOLabDfsnRoot {
 
 # Enable-OZOLabShareAccessBasedEnumeration function
 Function Enable-OZOLabShareAccessBasedEnumeration {
-    # Turns on access-based enumeration (ABE) for the \\contoso.com\Share namespace, then for its root share; the 2026-12-19 build had both off after the root was created, although the share is created with ABE. Never throws: each failure is a warning, so the worst case is ABE off and the stage still counts as done (D28)
-    # Try to turn on ABE for the namespace; this is the DFS layer, which Microsoft documents as the way to turn ABE on for a namespace
+    # Turns on access-based enumeration (ABE) for the \\contoso.com\Share namespace, then for its root share, because the 2026-12-19 build had both off although the share is created with ABE; never throws, so the worst case is ABE off and the stage still counts as done (D28)
+    # Try to turn on ABE for the namespace, the way Microsoft documents for a DFS namespace
     Try {
         Set-DfsnRoot -Path "\\contoso.com\Share" -EnableAccessBasedEnumeration $true -Confirm:$false -ErrorAction Stop | Out-Null
+        # Success; say so
         Write-Host "Access-based enumeration is on for the namespace \\contoso.com\Share."
     } Catch {
         # Failure; warn and carry on
-        Write-Warning -Message ("Couldn't turn on access-based enumeration for the namespace \\contoso.com\Share, so it stays off: " + $_.Exception.Message)
+        Write-Warning -Message ("Couldn't turn on access-based enumeration for the namespace \\contoso.com\Share, so it's left as it was: " + $_.Exception.Message)
     }
-    # Try to turn on ABE for the root share as well, after the namespace, in case the DFS Namespace service rewrote it; this covers the files in C:\Share itself
+    # Try to turn on ABE for the root share too, after the namespace in case the DFS Namespace service rewrote it; this covers the files in C:\Share itself
     Try {
         Set-SmbShare -Name "Share" -FolderEnumerationMode "AccessBased" -Force -ErrorAction Stop
+        # Success; say so
         Write-Host "Access-based enumeration is on for the share \\dc.contoso.com\Share."
     } Catch {
         # Failure; warn and carry on
-        Write-Warning -Message ("Couldn't turn on access-based enumeration for the share \\dc.contoso.com\Share, so it stays off: " + $_.Exception.Message)
+        Write-Warning -Message ("Couldn't turn on access-based enumeration for the share \\dc.contoso.com\Share, so it's left as it was: " + $_.Exception.Message)
     }
 }
 

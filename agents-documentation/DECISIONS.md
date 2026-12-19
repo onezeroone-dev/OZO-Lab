@@ -214,7 +214,7 @@ supersedes the old one, and note that in the old entry.
 - **Decision (the human chose the release and the non-fatal rule; Pshelly
   built it):** stage 2 of the DC build calls
   `Enable-OZOLabShareAccessBasedEnumeration` right after
-  `Wait-OZOLabDfsnRoot`, also when the root already existed:
+  `Wait-OZOLabDfsnRoot`, including when the root already existed:
   `Set-DfsnRoot -EnableAccessBasedEnumeration $true` on
   `\\contoso.com\Share`, then `Set-SmbShare -FolderEnumerationMode
   AccessBased -Force` on `Share`. Each is in its own `Try`; a failure writes
@@ -226,8 +226,8 @@ supersedes the old one, and note that in the old entry.
   Microsoft Learn documents the namespace setting (`Set-DfsnRoot`,
   `dfsutil property abe`) for namespaces and share ABE for the files in a
   shared folder; it doesn't say whether the DFS Namespace service rewrites
-  the root share's setting (**Inferred** that it does). Setting the share
-  second ends with both on whichever is true.
+  the root share's setting (that it does is **Inferred**). Setting the share
+  second leaves both on either way.
 - **Release:** goes into v2.1.0 before a real build runs it, per D27; this
   non-fatal rule is the mitigation the human asked for.
 - **Revisit if:** the rebuild shows a warning, either setting off, or the
