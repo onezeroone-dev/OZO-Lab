@@ -193,3 +193,18 @@ supersedes the old one, and note that in the old entry.
 - **Alternatives rejected:** the earlier sentence ("generally considered incompatible within one binary, so the installed VM builds or installs the ZFS module separately") implied a design choice made for the licence and stated a contested question as settled. A registered-trademark sign on the Linux line (the Linux Foundation's exact form) would make the README non-ASCII, which Windows PowerShell 5.1 and older editors misread (the human: only if it reads correctly everywhere). Renaming "OZO Linux Lab" or taking the Linux Foundation's free sublicence: the human judged the name a description, not a product name.
 - **Not added:** an OpenZFS trademark line; Lawra couldn't verify the owner. The generic non-affiliation sentence covers it.
 - **Revisit if:** the builds start shipping OpenZFS in the ISOs or the repo, the lab publishes VM images, or the OpenZFS mark's owner is confirmed.
+
+## D27: v2.1.0 is released before a real build runs it (2026-12-19)
+
+- **Decision (the human):** release v2.1.0 and Implement-Prerequisites 1.0.2
+  first, then the human rebuilds the AD lab once by the public path (Gallery
+  scripts, the write-up). That build tests the new pins and the public path
+  together. Replaces build-pins plan step 2's `git archive` build.
+- **Why:** the human's 2026-12-19 rebuild by the public path correctly built
+  v2.0.0 (the only release), so it couldn't test the development pins; a
+  second, developer-only build adds a step the public never takes.
+- **Accepted cost:** the tag is immutable before a real build. Safeguards:
+  static suite 220/220 on 7 and 5.1; every pin is a published, verified
+  Gallery version. A fault found by the rebuild means v2.1.1.
+- **Revisit if:** a release ever changes build logic beyond pins (then a dev
+  build first is worth its cost).

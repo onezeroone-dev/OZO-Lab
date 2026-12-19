@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-19 (consultant: public-path rebuild checked; release-first order)
+
+- Agents: the consultant, Linny (DC), Pshelly (client).
+- The human rebuilt the AD lab from the Gallery scripts and the write-up; Implement-Prerequisites 1.0.1 downloaded v2.0.0 (`fa926cf`), so the build has v2.0.0 pins. Linny and Pshelly, read-only: both VMs match tag v2.0.0 by SHA-256, exact pins, signatures valid, every stage done, DFS root after 27 tries.
+- Found: ABE off on `\\contoso.com\Share` (KNOWLEDGE.md); event-log setup 1.0.1's false "OZOLogger not available" (fixed in 1.1.0); DC directory unpopulated though the human ran the optional steps (asked).
+- The human chose release first, then rebuild (D27); plan updated. Linux twins not installed (ISO access; global OZO Lab STATUS step 6).
+
 ## 2026-12-18 (consultant: build pins bumped for v2.1.0)
 
 - Agents: the consultant.

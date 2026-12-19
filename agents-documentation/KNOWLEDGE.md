@@ -86,6 +86,14 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
 - Seen and diagnosed by Linny: `\\contoso.com\Share` creation failed with MI RESULT 4 about 6 minutes after the promotion boot, succeeded ~15 minutes later unchanged; details in `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, "DFS Namespace after a fresh build (2026-12-08)". Fix D14 (Pshelly): `Wait-OZOLabDfsnRoot`. The transcript line `The DFS root \\contoso.com\Share exists after N tries.` measures the delay: record N at the next rebuild. Not yet run in a build.
 - Tests (Pshelly, 2026-12-08): 3 for D14 (call site and order; behaviour: fails twice then succeeds, one Dfs restart, logs; behaviour: `Get-Date` jumps 11 min per call, expects the throw with `20 minutes (2 tries)`), 2 for D15 (call guarded by ` -eq True` and before the restart plan; behaviour with the real `New-ScheduledTask*` object builders and a mocked `Register-ScheduledTask`: boot trigger, `PT2M`, SYSTEM, decoded command unregisters before `shutdown`, rerun registers nothing), plus a new restart-message case. 11 fail on the old scripts (exit 11); 114/114 on 7 and 5.1, exit 0. The D15 behaviour test needs the ScheduledTasks module (Windows).
 
+- **2026-12-19, v2.0.0 by the public path:** 27 tries, about 13 minutes
+  (26 on 2026-12-13). **Verified** (DC transcript).
+- **ABE is off on `\\contoso.com\Share` after the build** although stage 2
+  creates the share with `-FolderEnumerationMode AccessBased`: the share
+  reads Unrestricted and `Get-DfsnRoot` has no ABE flag. **Verified**
+  2026-12-19 (Linny). Cause **Inferred**: creating the domain root resets
+  it. Whether earlier builds had ABE: unknown. Fix idea in STATUS.md.
+
 ## Client final restart (D15, 2026-12-08)
 
 - Task `OZO AD Lab Final Restart`, marker `C:\ProgramData\OZO AD Lab\final-restart-registered.done`. Not yet run in a build: check at the next client build that the task fires ~2 min after the first restart, removes itself, and the client comes back once more. Whether autologon still happens after the extra restart (`LogonCount` 1) is **unverified**.

@@ -28,5 +28,6 @@ Cross-repo plan and release order: `~/Git/Orchestrator/claude/global-projects/oz
 - [x] **M7: Server build fixes, M2 pins and signature gate, static suite** (Linny). 2026-12-05; 45/45 static tests on both editions. Unverified in a build.
 - [x] **M8: Client fixes, DC time source and review fixes** (Pshelly; reviewed by Dinny, Linny and PaulBlart). 2026-12-05; static suite 86/86 on both editions. Unverified in a build.
 - [x] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela (README, CHANGELOG, comments) and Lawra (licence, terms, SECURITY.md) done 2026-12-05; Dinny redrew the diagram (D9). Contesta audited the suite; her final official run was green and sound, 92/92 on both editions (2026-12-05). Release is next.
-- [ ] **M10: Release v2.0.0.**
-- [ ] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC.
+- [x] **M10: Release v2.0.0.** 2026-12-13 (tag v2.0.0).
+- [x] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC. 2026-12-13 (D14, D15 Verified; STATUS of that date).
+- [~] **M12: v2.1.0, build pins after function consolidation** ([plans/ozo-lab-build-pins-plan-1.md](plans/ozo-lab-build-pins-plan-1.md)). Pins done 2026-12-18; release first, then the public-path rebuild (D27).
