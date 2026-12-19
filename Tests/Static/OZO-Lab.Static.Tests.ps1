@@ -442,17 +442,32 @@ Describe "Server build" {
         $Wait[0].Extent.StartOffset | Should -BeLessThan $Enable[0].Extent.StartOffset
         # A top-level statement of the stage (not inside an If), so it runs whether the root was just created or already existed
         $Enable[0].Parent.Parent | Should -Be $Function.Body.EndBlock
+        # The statement immediately after the wait, so nothing (above all the stage-2 marker write) can come between them
+        $Statements = @($Function.Body.EndBlock.Statements)
+        $WaitIndex = [Array]::IndexOf($Statements, $Wait[0].Parent)
+        $WaitIndex | Should -BeGreaterOrEqual 0 -Because "Wait-OZOLabDfsnRoot is a top-level statement of the stage"
+        $WaitIndex | Should -BeLessThan ($Statements.Count - 1)
+        [Object]::ReferenceEquals($Statements[$WaitIndex + 1], $Enable[0].Parent) | Should -BeTrue -Because "the ABE call must come right after Wait-OZOLabDfsnRoot"
+        # Before the stage-2 marker write, so a restart between them can't skip ABE for good
+        $Marker = @(Get-TestCommand -Ast $Function -Name "New-Item" | Where-Object { [String](Get-TestParameterValue -Command $_ -Name "Path") -eq '$ConfiguredMarker' })
+        $Marker.Count | Should -Be 1
+        $Enable[0].Extent.StartOffset | Should -BeLessThan $Marker[0].Extent.StartOffset
         # The DFS and SMB setters are only in the helper, so the stage itself can't fail on them
         @(Get-TestCommand -Ast $Function -Name @("Set-DfsnRoot", "Set-SmbShare")).Count | Should -Be 0
     }
     Context "Enable-OZOLabShareAccessBasedEnumeration (D28)" {
         BeforeAll {
-            # Load the function from the server script; stub the DFS Namespace and SMB cmdlets where their modules are missing, so they can be mocked
+            # Load the function from the server script
             $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Enable-OZOLabShareAccessBasedEnumeration" }, $true)
             If ($null -eq $Function) { Throw "The server script has no Enable-OZOLabShareAccessBasedEnumeration function." }
             $null = New-Item -Path "Function:\script:Enable-OZOLabShareAccessBasedEnumeration" -Value $Function.Body.GetScriptBlock() -Force
-            If ($null -eq (Get-Command -Name Set-DfsnRoot -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Set-DfsnRoot" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String]$Path, [Boolean]$EnableAccessBasedEnumeration) } -Force }
-            If ($null -eq (Get-Command -Name Set-SmbShare -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Set-SmbShare" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String[]]$Name, [String]$FolderEnumerationMode, [Switch]$Force) } -Force }
+            # Always stub the DFS Namespace and SMB cmdlets with the parameters the helper uses, whether or not their modules are installed; a function wins over a cmdlet, so the mocks wrap these stubs and never the real module (or its WinPSCompat proxy on PowerShell 7)
+            $null = New-Item -Path "Function:\script:Set-DfsnRoot" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String]$Path, [Boolean]$EnableAccessBasedEnumeration) } -Force
+            $null = New-Item -Path "Function:\script:Set-SmbShare" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String[]]$Name, [String]$FolderEnumerationMode, [Switch]$Force) } -Force
+        }
+        AfterAll {
+            # Remove the stubs so no later test resolves Set-DfsnRoot or Set-SmbShare to them
+            Remove-Item -Path "Function:\script:Set-DfsnRoot", "Function:\script:Set-SmbShare" -ErrorAction SilentlyContinue
         }
         BeforeEach {
             Mock -CommandName Set-DfsnRoot -MockWith { }
