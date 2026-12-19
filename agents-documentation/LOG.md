@@ -2,6 +2,12 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-19 (consultant, Linny: DHCP after a cold start)
+
+- Agents: the consultant, Linny.
+- Linny's three cold starts: not a fault. DHCPServer's delayed start brings it up about 140 s after boot; a client started at the same time gives up at about 133 s and heals itself about 7.5 minutes after boot. Detail: KNOWLEDGE.md, "DHCP after a cold start".
+- The human chose option 1 (no build change; start the DC first). Cold-start checklist updated in `claude/labs/ozo-ad-lab.md`.
+
 ## 2026-12-19 (consultant: v2.1.0 rebuild checked; ABE verified)
 
 - Agents: the consultant, Linny (DC; ABE test), Pshelly (client).

@@ -33,15 +33,22 @@ None.
 
 ## Next steps
 
-1. **The human: should the DHCP cold-start fault become a fix for the next
-   release?** After a cold start of the AD lab, DHCPServer on the DC is
-   Stopped (five cold starts in a row, Linny, 2026-12-19); this time the client
-   fell back to 169.254.x until Linny ran `Start-Service DHCPServer` and the
-   client `ipconfig /renew`. The lab notes have a cold-start checklist for it;
-   a build fix (delayed start, or a recovery action, or a startup task) would
-   remove the step. If yes: Linny investigates why it stops (the build sets a
-   delayed start, KNOWLEDGE.md "Environment and commands"), Pshelly writes the
-   fix and tests, OZO-Lab v2.1.1 or v2.2.0.
+1. **Decided (the human, 2026-12-19): option 1, no build change.** Optional
+   for a later cycle: the README and write-up don't say so for everyday cold
+   starts (README `:76` only says the client needs the DC running); a
+   sentence "start the DC first and wait about 3 minutes" would help
+   readers. Ask the human. Background: investigated by
+   Linny 2026-12-19 (KNOWLEDGE.md, "DHCP after a cold start"): not a fault.
+   The delayed start brings DHCPServer up about 140 s after boot; a client
+   started at the same time gives up at about 133 s, sits on 169.254.x and
+   heals itself about 7.5 minutes after boot. Option 1 (no build change; the
+   cold-start checklist in `claude/labs/ozo-ad-lab.md` now says start the DC
+   first, or `Start-Service DHCPServer` early) is in place. Option 2, Linny's
+   pick only if cold starts must need no step: a DC startup task that waits
+   (bounded) for AD, then starts DHCPServer, keeping the delayed start as the
+   fallback; one manual run proved the idea (client served at 76 s). Pshelly
+   writes it and its tests (notes in Linny's KNOWLEDGE.md section), OZO-Lab
+   v2.2.0, verified by a rebuild and a hands-off cold start.
 2. **Low, Pshelly (next cycle):** test `New-DfsnRoot`'s arguments in the
    D14 tests (Contesta's E14: `-Type DomainV2` survived); replace the client
    D15 scheduled-task "stub only when missing" with a module check.
