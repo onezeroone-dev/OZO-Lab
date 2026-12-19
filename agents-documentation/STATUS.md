@@ -11,11 +11,11 @@ inside the AD VMs keeps "AD". **v2.0.0 released 2026-12-13** (immutable).
 raised after function consolidation, Event Log Provider Setup 1.1.0, and the
 ABE fix (D28) (`plans/ozo-lab-build-pins-plan-1.md`, steps 1 and 3 done).
 
-On 2026-12-19 the human rebuilt the AD lab by the **public path** (Gallery
-scripts, the write-up). That correctly built **v2.0.0**, so it couldn't test
-the new pins; Linny and Pshelly checked it read-only and it built correctly
-(LOG.md). The human then chose **release first, then rebuild** (D27): the
-plan's order is now step 3, step 4, then step 2 by the public path.
+On 2026-12-19 the human rebuilt the AD lab by the **public path**; it built
+**v2.0.0** correctly (Linny and Pshelly, LOG.md), so the new pins are still
+untested. The human chose **release first, then rebuild** (D27): v2.1.0 is
+out; next Implement-Prerequisites 1.0.2 points the public path at it, then
+the human rebuilds from the Gallery.
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
 equivalent, 229/229 (2026-12-19, after the ABE fix and Contesta's gap tests); Linux
@@ -64,6 +64,9 @@ None.
 
 ## Open questions
 
+- **For the human:** should Implement-Prerequisites 1.0.2 also suppress the
+  10+ "Create Directory" Confirm prompts during `-Customization` (global OZO
+  Lab STATUS step 7)? Asked 2026-12-19, not yet answered.
 - Answered (the human, 2026-12-19): the DC's directory was unpopulated
   because the optional directory-objects and delegations steps were never
   run, only planned. No defect. Run them at the next rebuild (plan step 2).

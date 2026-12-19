@@ -45,3 +45,4 @@ list, so keep it accurate and don't remove past contributors.
 - Linny, Pshelly, Commela, PaulBlart, Contesta (2026-12-09): the Linux lab's kickstart and preseed, their suites and wrapper, docs, security review, official run
 - Linny, Pshelly, PaulBlart, Contesta, Commela, Claude (consultant) (2026-12-10): the Linux installers' security fixes and nested installs, raised pins and new tests, security review, audits, documentation pass, coordination
 - Lawra, Commela (2026-12-13): pre-release legal pass (CDDL paragraph, Linux and MariaDB trademark lines, D26) and its house-style edit
+- Pshelly, Commela, Contesta, Claude (consultant) (2026-12-19): the ABE fix (D28) and the tests closing Contesta's gaps; its wording; three audits ending green and sound; the v2.1.0 release

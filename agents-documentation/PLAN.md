@@ -30,4 +30,4 @@ Cross-repo plan and release order: `~/Git/Orchestrator/claude/global-projects/oz
 - [x] **M9: Reviews:** PaulBlart done 2026-12-05 (M2, the ACL and L8 closed; Lows fixed). Commela (README, CHANGELOG, comments) and Lawra (licence, terms, SECURITY.md) done 2026-12-05; Dinny redrew the diagram (D9). Contesta audited the suite; her final official run was green and sound, 92/92 on both editions (2026-12-05). Release is next.
 - [x] **M10: Release v2.0.0.** 2026-12-13 (tag v2.0.0).
 - [x] **M11: Rebuild the AD lab from scratch** and verify the build fixes on the new DC. 2026-12-13 (D14, D15 Verified; STATUS of that date).
-- [~] **M12: v2.1.0, build pins after function consolidation** ([plans/ozo-lab-build-pins-plan-1.md](plans/ozo-lab-build-pins-plan-1.md)). Pins done 2026-12-18; release first, then the public-path rebuild (D27).
+- [~] **M12: v2.1.0, build pins after function consolidation** ([plans/ozo-lab-build-pins-plan-1.md](plans/ozo-lab-build-pins-plan-1.md)). Pins done 2026-12-18; ABE fix (D28) added and **v2.1.0 released 2026-12-19** (Contesta green and sound, 229). Left: Implement-Prerequisites 1.0.2, then the public-path rebuild (D27).
