@@ -269,6 +269,14 @@ Describe "Server build" {
         $OobePath = Join-Path -Path $RepoRoot -ChildPath "Builds\Windows Server\OZO AD Lab\oobesystem-synchronous.ps1"
         $Oobe = Get-Content -LiteralPath $OobePath -Raw
         $OobeAst = Get-TestAst -Path $OobePath
+        # Always stub the DHCP Server and DFS Namespace cmdlets the waits call, with the parameters they use, whether or not their modules are installed; a function wins over a cmdlet, so the mocks wrap these stubs and never the real module (or its WinPSCompat proxy on PowerShell 7)
+        $null = New-Item -Path "Function:\script:Get-DhcpServerSetting" -Value { [CmdletBinding()] Param () } -Force
+        $null = New-Item -Path "Function:\script:Get-DfsnRoot" -Value { [CmdletBinding()] Param ([String]$Path) } -Force
+        $null = New-Item -Path "Function:\script:New-DfsnRoot" -Value { [CmdletBinding()] Param ([String]$TargetPath, [String]$Type, [String]$Path) } -Force
+    }
+    AfterAll {
+        # Remove the stubs so no later test resolves these names to them
+        Remove-Item -Path "Function:\script:Get-DhcpServerSetting", "Function:\script:Get-DfsnRoot", "Function:\script:New-DfsnRoot" -ErrorAction SilentlyContinue
     }
     It "installs the DFS Namespaces role in the specialize pass" {
         $Specialize | Should -Match 'Install-WindowsFeature FS-DFS-Namespace -IncludeManagementTools'
@@ -328,7 +336,6 @@ Describe "Server build" {
         # Load the function itself and run it with stubs: the server never answers, and the clock passes the deadline after the first try
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDhcpServer" }, $true)
         $null = New-Item -Path "Function:\script:Wait-OZOLabDhcpServer" -Value $Function.Body.GetScriptBlock() -Force
-        If ($null -eq (Get-Command -Name Get-DhcpServerSetting -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Get-DhcpServerSetting" -Value { Param () } -Force }
         $script:Clock = [DateTime]"2026-01-01T00:00:00"
         Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
         Mock -CommandName Get-Service -MockWith { throw "The RPC server is unavailable" }
@@ -351,7 +358,6 @@ Describe "Server build" {
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
         $Function | Should -Not -BeNullOrEmpty
         $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         $script:Calls = 0
         Mock -CommandName Get-DfsnRoot -MockWith { $null }
         Mock -CommandName New-DfsnRoot -MockWith { $script:Calls++; If ($script:Calls -lt 3) { throw "One or more parameter values passed to the method were invalid." } }
@@ -368,7 +374,6 @@ Describe "Server build" {
     It "regression: Wait-OZOLabDfsnRoot throws when the root isn't accepted by the deadline (D14)" {
         $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
         $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-        ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         $script:Clock = [DateTime]"2026-01-01T00:00:00"
         Mock -CommandName Get-Date -MockWith { $Now = $script:Clock; $script:Clock = $script:Clock.AddMinutes(11); $Now }
         Mock -CommandName Get-DfsnRoot -MockWith { $null }
@@ -384,11 +389,10 @@ Describe "Server build" {
     }
     Context "Wait-OZOLabDfsnRoot paths (D14)" {
         BeforeAll {
-            # Load the function from the server script; stub the DFS Namespace cmdlets where the module is missing, so they can be mocked
+            # Load the function from the server script; the DFS Namespace stubs come from the Describe block
             $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Wait-OZOLabDfsnRoot" }, $true)
             If ($null -eq $Function) { Throw "The server script has no Wait-OZOLabDfsnRoot function." }
             $null = New-Item -Path "Function:\script:Wait-OZOLabDfsnRoot" -Value $Function.Body.GetScriptBlock() -Force
-            ForEach ($Stub in @("Get-DfsnRoot", "New-DfsnRoot")) { If ($null -eq (Get-Command -Name $Stub -ErrorAction SilentlyContinue)) { $null = New-Item -Path ("Function:\script:" + $Stub) -Value { Param () } -Force } }
         }
         BeforeEach {
             Mock -CommandName Get-DfsnRoot -MockWith { $null }
