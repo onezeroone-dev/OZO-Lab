@@ -2,6 +2,14 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-19 (consultant: v2.1.0 rebuild checked; ABE verified)
+
+- Agents: the consultant, Linny (DC; ABE test), Pshelly (client).
+- The human rebuilt the AD lab from the Gallery (Implement-Prerequisites 1.0.2, its D32 verified: no "Create Directory" prompts) and ran the directory-objects and delegations steps.
+- Linny, DC: v2.1.0 files (SHA-256 of the `git archive` form; raw LF blobs differ), pins only (OZO 1.10.0, OZOFiles 1.3.0, OZOStrings 1.5.0, scripts 1.0.1 and setup 1.1.0), every stage once, no 1001 event, 20 MB log; directory 0 misses (44 OUs with Domain Controllers, 24 users, 141 groups, 26 GPOs, 40/40 delegations, 45 GPO permissions); ABE on and surviving a Dfs restart and a reboot; dcdiag DFSREvent and SystemLog build-window noise only. New: "Removing unpinned version 1.9.1 of OZO" (KNOWLEDGE.md).
+- Pshelly, client `WIN-TQOMHMJBEKF`, 172.16.1.101: v2.1.0 files, pins only (OZO 1.10.0, OZOLogger 1.2.1), no 1001, 20 MB log, `Add-Computer` fallback join again, D15 final-restart task ran and deleted itself. The setup's `ozo-messages.dll` is unsigned (built locally, **Inferred**).
+- ABE behaviour test with a standing fixture (KNOWLEDGE.md): works. DHCPServer Stopped after the cold start again (STATUS step 1). No build fault: no v2.1.1.
+
 ## 2026-12-19 (consultant: v2.1.0 released)
 
 - Agents: the consultant, Pshelly (ABE fix D28; tests), Commela (wording), Contesta (three runs).

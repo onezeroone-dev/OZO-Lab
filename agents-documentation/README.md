@@ -36,7 +36,7 @@ list, so keep it accurate and don't remove past contributors.
 
 - Claude (consultant): onboarding setup and coordination
 - Pshelly: PowerShell expert; onboarding plan; client fixes, DC time source and review fixes; time-source warning and attempt-counter fixes (2026-12-05)
-- Linny: server build review (DFSN, DHCP, robustness); server build fixes, pinned installs, signature gate, static test suite (2026-12-05)
+- Linny: server build review (DFSN, DHCP, robustness); server build fixes, pinned installs, signature gate, static test suite (2026-12-05); DC checks of the v2.0.0 and v2.1.0 builds and the ABE behaviour test (2026-12-19)
 - PaulBlart: security review; L8 closure and SECURITY.md review (2026-12-05)
 - Dinny: client build and operator-experience review; review of the client fixes; the OZO Lab architecture diagram (2026-12-05)
 - Commela: documentation and comment review; README, CHANGELOG, help and comments for v2.0.0 (2026-12-05)

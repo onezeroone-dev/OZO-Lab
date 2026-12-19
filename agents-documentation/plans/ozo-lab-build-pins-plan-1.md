@@ -35,4 +35,5 @@ then step 2 on the public path, then step 5.
 
 - 2026-12-18: plan approved; step 1 done (static 220/220 on 7 and 5.1). Waiting for the human to rebuild the AD lab (step 2).
 - 2026-12-19: the human rebuilt the AD lab by the public path (v2.0.0; Gallery scripts). Linny (DC) and Pshelly (client) checked that build read-only as a v2.0.0 baseline. The human chose release first, then rebuild (above). Next: step 3.
+- 2026-12-19: step 4 done (Implement-Prerequisites 1.0.2 released, published, verified). **Step 2 done:** the human rebuilt from the Gallery; Linny and Pshelly found no build fault in v2.1.0 (LOG.md). Step 5 done in the same handoff. **Plan complete.**
 - 2026-12-19: step 3 done. The human folded the ABE fix into v2.1.0 (D28, non-fatal); Contesta green and sound (229); **v2.1.0 released** (squash `5cdc0b7`). Next: step 4 (Implement-Prerequisites 1.0.2).
