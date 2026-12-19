@@ -208,3 +208,28 @@ supersedes the old one, and note that in the old entry.
   Gallery version. A fault found by the rebuild means v2.1.1.
 - **Revisit if:** a release ever changes build logic beyond pins (then a dev
   build first is worth its cost).
+
+## D28: ABE is turned back on after the DFS root, and a failure only warns (2026-12-19)
+
+- **Decision (the human chose the release and the non-fatal rule; Pshelly
+  built it):** stage 2 of the DC build calls
+  `Enable-OZOLabShareAccessBasedEnumeration` right after
+  `Wait-OZOLabDfsnRoot`, also when the root already existed:
+  `Set-DfsnRoot -EnableAccessBasedEnumeration $true` on
+  `\\contoso.com\Share`, then `Set-SmbShare -FolderEnumerationMode
+  AccessBased -Force` on `Share`. Each is in its own `Try`; a failure writes
+  a warning and the stage carries on, so the worst case is ABE off, as in
+  v2.0.0, and `Step-OZOLabAttempt` doesn't count a failed stage. Both calls
+  are idempotent on a rerun.
+- **Why:** Linny found ABE off on both the share and the namespace after the
+  2026-12-19 build (KNOWLEDGE.md), though the share is created with ABE.
+  Microsoft Learn documents the namespace setting (`Set-DfsnRoot`,
+  `dfsutil property abe`) for namespaces and share ABE for the files in a
+  shared folder; it doesn't say whether the DFS Namespace service rewrites
+  the root share's setting (**Inferred** that it does). Setting the share
+  second ends with both on whichever is true.
+- **Release:** goes into v2.1.0 before a real build runs it, per D27; this
+  non-fatal rule is the mitigation the human asked for.
+- **Revisit if:** the rebuild shows a warning, either setting off, or the
+  share flipping back after a Dfs restart or reboot (then drop the share
+  step, or set it after each start).

@@ -92,7 +92,33 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
   creates the share with `-FolderEnumerationMode AccessBased`: the share
   reads Unrestricted and `Get-DfsnRoot` has no ABE flag. **Verified**
   2026-12-19 (Linny). Cause **Inferred**: creating the domain root resets
-  it. Whether earlier builds had ABE: unknown. Fix idea in STATUS.md.
+  it. Whether earlier builds had ABE: unknown.
+- **ABE fix (D28, Pshelly, 2026-12-19), Unverified in a build:** stage 2
+  calls `Enable-OZOLabShareAccessBasedEnumeration` right after
+  `Wait-OZOLabDfsnRoot` (also when the root already existed): first
+  `Set-DfsnRoot -Path \\contoso.com\Share -EnableAccessBasedEnumeration
+  $true`, then `Set-SmbShare -Name Share -FolderEnumerationMode AccessBased
+  -Force`, each in its own `Try`; a failure is a `Write-Warning` and the
+  stage carries on. Microsoft Learn ("Enable access-based enumeration on a
+  namespace"; `Set-DfsnRoot`) documents the namespace setting as the way to
+  turn ABE on for a namespace, and share-level ABE for the files inside
+  folder targets; it doesn't say whether the DFS Namespace service rewrites
+  the root share's own setting. That it does (and so reset it) is
+  **Inferred**; the share is set second so either way both end on.
+  **At the rebuild, check on dc:** `(Get-SmbShare -Name Share).FolderEnumerationMode`
+  is `AccessBased`; `(Get-DfsnRoot -Path \\contoso.com\Share).Flags`
+  includes `AccessBased Enumeration` (exact flag text **Unverified**); the
+  transcript has both "Access-based enumeration is on ..." lines and no
+  "Couldn't turn on access-based enumeration" warning; and whether a
+  `Restart-Service Dfs` or a reboot leaves both on (if the share flips back
+  to Unrestricted after a reboot, the service does rewrite it, and only the
+  namespace setting matters).
+- Tests (Pshelly, 2026-12-19): 7 for D28 (call site after
+  `Wait-OZOLabDfsnRoot` as a top-level stage statement, no setters in the
+  stage; both setters with `-ErrorAction Stop`, `-Confirm:$false`/`-Force`;
+  namespace before share; each failing warns without throwing; both failing;
+  rerun). Red on the old script: 7 failed, exit 8. 227/227 on 7.6.11 and
+  5.1, exit 0.
 
 ## Client final restart (D15, 2026-12-08)
 

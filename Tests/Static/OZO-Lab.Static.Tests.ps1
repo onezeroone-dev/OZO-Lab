@@ -433,6 +433,71 @@ Describe "Server build" {
             Should -Invoke -CommandName Write-Host -Times 1 -Exactly -ParameterFilter { $Object -like "*exists after 2 tries*" }
         }
     }
+    It "turns access-based enumeration back on right after Wait-OZOLabDfsnRoot, unconditionally, in the second stage (D28)" {
+        $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Invoke-OZOLabSecondBoot" }, $true)
+        $Wait = @(Get-TestCommand -Ast $Function -Name "Wait-OZOLabDfsnRoot")
+        $Enable = @(Get-TestCommand -Ast $Function -Name "Enable-OZOLabShareAccessBasedEnumeration")
+        $Enable.Count | Should -Be 1
+        $Wait.Count | Should -Be 1
+        $Wait[0].Extent.StartOffset | Should -BeLessThan $Enable[0].Extent.StartOffset
+        # A top-level statement of the stage (not inside an If), so it runs whether the root was just created or already existed
+        $Enable[0].Parent.Parent | Should -Be $Function.Body.EndBlock
+        # The DFS and SMB setters are only in the helper, so the stage itself can't fail on them
+        @(Get-TestCommand -Ast $Function -Name @("Set-DfsnRoot", "Set-SmbShare")).Count | Should -Be 0
+    }
+    Context "Enable-OZOLabShareAccessBasedEnumeration (D28)" {
+        BeforeAll {
+            # Load the function from the server script; stub the DFS Namespace and SMB cmdlets where their modules are missing, so they can be mocked
+            $Function = $OobeAst.Find({ Param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $Node.Name -eq "Enable-OZOLabShareAccessBasedEnumeration" }, $true)
+            If ($null -eq $Function) { Throw "The server script has no Enable-OZOLabShareAccessBasedEnumeration function." }
+            $null = New-Item -Path "Function:\script:Enable-OZOLabShareAccessBasedEnumeration" -Value $Function.Body.GetScriptBlock() -Force
+            If ($null -eq (Get-Command -Name Set-DfsnRoot -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Set-DfsnRoot" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String]$Path, [Boolean]$EnableAccessBasedEnumeration) } -Force }
+            If ($null -eq (Get-Command -Name Set-SmbShare -ErrorAction SilentlyContinue)) { $null = New-Item -Path "Function:\script:Set-SmbShare" -Value { [CmdletBinding(SupportsShouldProcess = $true)] Param ([String[]]$Name, [String]$FolderEnumerationMode, [Switch]$Force) } -Force }
+        }
+        BeforeEach {
+            Mock -CommandName Set-DfsnRoot -MockWith { }
+            Mock -CommandName Set-SmbShare -MockWith { }
+            Mock -CommandName Write-Host -MockWith { }
+            Mock -CommandName Write-Warning -MockWith { }
+        }
+        It "turns ABE on for the namespace and its root share, without a prompt, and warns about nothing" {
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Set-DfsnRoot -Times 1 -Exactly -ParameterFilter { $Path -eq "\\contoso.com\Share" -and $EnableAccessBasedEnumeration -eq $true -and $PesterBoundParameters.ErrorAction -eq "Stop" -and $PesterBoundParameters.Confirm -eq $false }
+            Should -Invoke -CommandName Set-SmbShare -Times 1 -Exactly -ParameterFilter { @($Name) -contains "Share" -and [String]$FolderEnumerationMode -eq "AccessBased" -and $Force -eq $true -and $PesterBoundParameters.ErrorAction -eq "Stop" }
+            Should -Invoke -CommandName Write-Warning -Times 0 -Exactly
+        }
+        It "sets the namespace before the share, because the DFS Namespace service may rewrite the root share's setting" {
+            $script:Order = [System.Collections.Generic.List[String]]::new()
+            Mock -CommandName Set-DfsnRoot -MockWith { $script:Order.Add("Set-DfsnRoot") }
+            Mock -CommandName Set-SmbShare -MockWith { $script:Order.Add("Set-SmbShare") }
+            Enable-OZOLabShareAccessBasedEnumeration
+            ($script:Order -join ",") | Should -Be "Set-DfsnRoot,Set-SmbShare"
+        }
+        It "warns and doesn't throw when Set-DfsnRoot fails, and still sets the share" {
+            Mock -CommandName Set-DfsnRoot -MockWith { throw "Access is denied." }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*namespace \\contoso.com\Share*stays off*Access is denied.*" }
+            Should -Invoke -CommandName Set-SmbShare -Times 1 -Exactly
+        }
+        It "warns and doesn't throw when Set-SmbShare fails" {
+            Mock -CommandName Set-SmbShare -MockWith { throw "The share doesn't exist." }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -like "*share \\dc.contoso.com\Share*stays off*The share doesn't exist.*" }
+        }
+        It "doesn't throw even when both fail, so stage 2 isn't counted as failed" {
+            Mock -CommandName Set-DfsnRoot -MockWith { throw "boom 1" }
+            Mock -CommandName Set-SmbShare -MockWith { throw "boom 2" }
+            { Enable-OZOLabShareAccessBasedEnumeration } | Should -Not -Throw
+            Should -Invoke -CommandName Write-Warning -Times 2 -Exactly
+        }
+        It "is idempotent: a rerun sets the same values again and warns about nothing" {
+            Enable-OZOLabShareAccessBasedEnumeration
+            Enable-OZOLabShareAccessBasedEnumeration
+            Should -Invoke -CommandName Set-DfsnRoot -Times 2 -Exactly -ParameterFilter { $EnableAccessBasedEnumeration -eq $true }
+            Should -Invoke -CommandName Set-SmbShare -Times 2 -Exactly -ParameterFilter { [String]$FolderEnumerationMode -eq "AccessBased" }
+            Should -Invoke -CommandName Write-Warning -Times 0 -Exactly
+        }
+    }
     It "chooses the stage from markers and the domain role, not from the transcript" {
         $Oobe | Should -Not -Match 'Test-Path -Path "C:\\ProgramData\\OZO AD Lab\\oobesystem-synchronous\.log"'
         $Oobe | Should -Match 'stage-1-forest-installed\.done'
