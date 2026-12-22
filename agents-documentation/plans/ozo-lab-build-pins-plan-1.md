@@ -1,5 +1,7 @@
 # OZO-Lab: bump the build pins after function consolidation (plan 1)
 
+Status: **In progress** 2026-12-19. v2.1.0 released; left: Implement-Prerequisites 1.0.2, then the public-path rebuild (PLAN.md M12, STATUS.md).
+
 Approved by the human 2026-12-18. Phase 4 step 4 of
 `~/Git/Orchestrator/claude/plans/orchestrator-function-consolidation-plan-1.md`
 ("Carried into Phase 4": OZO-Lab build pins; unsigned dev modules on both lab VMs).

@@ -17,6 +17,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` pending · `[-]` dropped
 
 | Plan file | Status | Notes |
 |---|---|---|
+| `plans/ozo-lab-build-pins-plan-1.md` | In progress | v2.1.0 build pins (M12); approved by the human 2026-12-18 |
+| `plans/ozo-lab-root-password-plan-1.md` | Done 2026-12-12 | Lock root's password when the ISO's key is installed (D25); approved by the human 2026-12-10 |
 | `plans/ozo-lab-onboarding-plan-1.md` | Superseded | Onboarding plan written by Pshelly 2026-12-04 (as `ozo-ad-lab-onboarding-plan-1.md`); never approved, superseded by the OZO Lab rework on 2026-12-05 |
 
 ## OZO Lab rework (from 2026-12-05)
