@@ -33,6 +33,16 @@ None.
 
 ## Next steps
 
+0. **In progress (the human, 2026-12-23): OZOFiles pin 1.3.0 -> 1.4.0** on
+   the DC (`oobesystem-synchronous.ps1`, README pin table, CHANGELOG row
+   "Unreleased"). Static suite 229/229 on 7 and 5.1. OZOFiles 1.4.0 needs
+   only OZOLogger 1.1.0+, so the "Removing unpinned version 1.9.1 of OZO"
+   warning should no longer appear; check that in the build. Left: commit
+   on `development`; the human's pre-release AD lab build from a hand-filled
+   `C:\ozo-lab` (commands in OZO-Lab-Implement-Prerequisites KNOWLEDGE.md);
+   then release (version: patch or minor, the human decides), and
+   Implement-Prerequisites pins the new commit (`-LabReleaseCommit`) and is
+   republished.
 1. **Decided (the human, 2026-12-19): option 1, no build change.** Optional
    for a later cycle: the README and write-up don't say so for everyday cold
    starts (README `:76` only says the client needs the DC running); a

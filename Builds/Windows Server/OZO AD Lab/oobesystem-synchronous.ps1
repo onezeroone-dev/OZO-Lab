@@ -27,7 +27,7 @@ $GalleryModules = [Ordered]@{
     "NTFSSecurity" = "4.2.6"
     "OZO"          = "1.10.0"
     "OZOAD"        = "1.1.1"
-    "OZOFiles"     = "1.3.0"
+    "OZOFiles"     = "1.4.0"
     "OZOLogger"    = "1.2.1"
     "OZOStrings"   = "1.5.0"
 }

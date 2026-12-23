@@ -101,7 +101,7 @@ Everything installed from the PowerShell Gallery is pinned to an exact version. 
 |NTFSSecurity|4.2.6|Domain controller|
 |OZO|1.10.0|Both|
 |OZOAD|1.1.1|Domain controller|
-|OZOFiles|1.3.0|Domain controller|
+|OZOFiles|1.4.0|Domain controller|
 |OZOLogger|1.2.1|Both|
 |OZOStrings|1.5.0|Domain controller|
 |ozo-ad-manage-delegations|1.0.1|Domain controller|
