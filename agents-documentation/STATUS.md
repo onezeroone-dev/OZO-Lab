@@ -2,6 +2,10 @@
 
 Last handoff: 2026-12-19
 
+**Released: v2.1.1** (2026-12-24, PR #7, squash `a3c9e77`,
+https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.1): DC pin OZOFiles
+1.4.0, verified in a real build (Linny, no fault); GPL-3.0-only from this release.
+
 The lab's answer files, kickstart and preseed for OZO Lab (decisions,
 release order and cross-repo next steps:
 `~/Git/Orchestrator/claude/global-projects/ozo-lab/`). Renamed from
@@ -33,18 +37,9 @@ None.
 
 ## Next steps
 
-0. **In progress (the human, 2026-12-23): OZOFiles pin 1.3.0 -> 1.4.0** on
-   the DC (`oobesystem-synchronous.ps1`, README pin table, CHANGELOG row
-   "Unreleased"). Static suite 229/229 on 7 and 5.1. OZOFiles 1.4.0 needs
-   only OZOLogger 1.1.0+, so the "Removing unpinned version 1.9.1 of OZO"
-   warning should no longer appear. Committed `d522c1e`. **Build test
-   passed (2026-12-24):** the human rebuilt both labs from `d522c1e`
-   (hand-filled `C:\ozo-lab`) and populated AD; Linny found no fault on the
-   DC or either Linux VM, and the 1.9.1 warning is absent (details:
-   `claude/labs/ozo-ad-lab-history.md`, "2026-12-24 build checks"). Left:
-   release **v2.1.1** (the human, 2026-12-24), then
-   Implement-Prerequisites pins the new commit (`-LabReleaseCommit`) and is
-   republished.
+0. **Implement-Prerequisites 1.0.4** (its repo): `-LabReleaseUri` and
+   `-LabReleaseCommit` default to v2.1.1 (`a3c9e77aa3532a792abcd0755fafd15abe585051`);
+   until it's published, new labs get v2.1.0 (OZOFiles 1.3.0).
 1. **Decided (the human, 2026-12-19): option 1, no build change.** Optional
    for a later cycle: the README and write-up don't say so for everyday cold
    starts (README `:76` only says the client needs the DC running); a

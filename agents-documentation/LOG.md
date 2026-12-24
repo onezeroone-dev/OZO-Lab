@@ -4,6 +4,9 @@ Newest first. Use 3–6 lines per session.
 
 ## 2026-12-23 to 2026-12-24 (2.1.1: OZOFiles 1.4.0 pin)
 
+- **Released v2.1.1** (2026-12-24, PR #7, squash `a3c9e77`, https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.1);
+  also switched to GPL-3.0-only (LICENSE, README, CHANGELOG). `development` rebuilt.
+
 Agents: the consultant, Linny (post-build checks), Contesta (pre-release run).
 - DC pin OZOFiles 1.3.0 -> 1.4.0 (`d522c1e`; the human's decision). The human
   rebuilt both labs from it; Linny: no fault, the 1.9.1 unpinned-OZO warning
