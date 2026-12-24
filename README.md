@@ -285,7 +285,7 @@ See [the OZO Lab change log](CHANGELOG.md).
 ## License
 Copyright (C) 2025-2026 Andy Lievertz.
 
-The files in this repository are free software, released under the [GNU General Public License, version 2 only (GPL-2.0-only)](LICENSE). They come with no warranty, to the extent permitted by law; see sections 11 and 12 of the licence.
+The files in this repository are free software, released under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). They come with no warranty, to the extent permitted by law; see sections 15 and 16 of the licence. Releases before 2.1.1 were released under the GNU General Public License, version 2 only (GPL-2.0-only), and keep it.
 
 The Windows installation media and evaluation software that the lab is built from aren't part of this repository. They come from Microsoft, under Microsoft's own licence terms, which this licence doesn't change. Among other things, those terms say that you may not use evaluation software in a production environment or after its evaluation period ends: 180 days for Windows Server 2025 and 90 days for Windows 11 Enterprise. Rebuild the lab for testing as often as you need, but not just to keep using the evaluation software past its evaluation period.
 
