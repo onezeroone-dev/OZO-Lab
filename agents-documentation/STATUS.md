@@ -6,21 +6,26 @@ The lab's answer files, kickstart and preseed for OZO Lab (decisions,
 release order and cross-repo next steps:
 `~/Git/Orchestrator/claude/global-projects/ozo-lab/`). Renamed from
 `OZO-AD-Lab` on 2026-12-05; never create a new repo with that name. Everything
-inside the AD VMs keeps "AD". **v2.0.0 released 2026-12-13** (immutable).
-**v2.1.0 is on `development`:** the build pins raised after function
-consolidation (`plans/ozo-lab-build-pins-plan-1.md`, step 1 done).
+inside the AD VMs keeps "AD". **v2.0.0 released 2026-12-13** and **v2.1.0
+released 2026-12-19** (both immutable; v2.1.0 squash `5cdc0b7`: build pins
+raised after function consolidation, Event Log Provider Setup 1.1.0, ABE fix
+D28).
 
-On 2026-12-19 the human rebuilt the AD lab by the **public path** (Gallery
-scripts, the write-up). That correctly built **v2.0.0**, so it couldn't test
-the new pins; Linny and Pshelly checked it read-only and it built correctly
-(LOG.md). The human then chose **release first, then rebuild** (D27): the
-plan's order is now step 3, step 4, then step 2 by the public path.
+**v2.1.0 is verified in a real build (2026-12-19).** The human rebuilt the AD
+lab from the Gallery (Implement-Prerequisites 1.0.2), including the optional
+directory-objects and delegations steps. Linny (DC) and Pshelly (client) found
+**no build fault**, so there's no v2.1.1: v2.1.0 files on both VMs, pins only,
+valid signatures, every stage once, no OZOLogger 1001 event, a 20 MB log, the
+directory complete (0 misses against the JSON), and ABE working and surviving a
+Dfs restart and a full reboot. Details: LOG.md and
+`~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` ("2026-12-19 v2.1.0 build
+checks"). The build-pins plan (`plans/ozo-lab-build-pins-plan-1.md`) is complete.
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
-equivalent, 229/229 (2026-12-19, after the ABE fix and Contesta's gap tests); Linux
+equivalent, 229/229 (2026-12-19); Linux
 `pwsh -NoProfile -File ./Tests/Invoke-LinuxTests.ps1`, 319 + 326. Contesta's
-last audit: 2026-12-19, green with Low gaps (pins only, 220); the gaps are
-now filled; her official pre-tag run of the 229 is next.
+last audit: 2026-12-19, **green and sound** at 08f1ced (229). No code changed
+since.
 
 ## Blocker
 
@@ -28,44 +33,57 @@ None.
 
 ## Next steps
 
-1. **Release v2.1.0 (plan step 3).** Contesta runs and audits the static
-   suite on `development` (7 and 5.1); then `merge-release` (the human
-   approves the merge message and release notes; the tag is immutable).
-2. **Implement-Prerequisites 1.0.2 (plan step 4),** in
-   `~/Git/Orchestrator/OZO-Lab-Implement-Prerequisites`: set
-   `-LabReleaseUri` and `-LabReleaseCommit` defaults to v2.1.0's tag and
-   commit (the `# RELEASE STEP:` comment), update the tests that assert them;
-   suite; Contesta; `merge-release`; the human publishes; the consultant
-   verifies (`-VerifyOnly`, nupkg check). Optionally fold in the Confirm
-   prompt fix (global OZO Lab STATUS step 7), if the human agrees.
-3. **The human rebuilds the AD lab by the public path (plan step 2),** then
-   Linny checks the DC and Pshelly the client against the v2.1.0 pins (plan
-   step 2 lists the checks; the 2026-12-19 v2.0.0 results are the baseline
-   in `~/Git/Orchestrator/claude/labs/ozo-ad-lab.md`, "2026-12-19 build
-   checks"). Expect no "OZOLogger not available" event (fixed in event-log
-   setup 1.1.0) and a 20 MB log. A fault means v2.1.1.
-4. **ABE on `\\contoso.com\Share`: fixed for v2.1.0 (D28, Pshelly;
-   wording by Commela).** The human folded it into v2.1.0 and kept release
-   first (D27) with the fix non-fatal. Unverified in a build: Linny checks
-   it at the rebuild (KNOWLEDGE.md lists the checks, including whether a
-   Dfs restart flips the share back).
-5. **Optional, Linny:** Contesta's Low notes (LOG.md, 2026-12-13): an
+0. **In progress (the human, 2026-12-23): OZOFiles pin 1.3.0 -> 1.4.0** on
+   the DC (`oobesystem-synchronous.ps1`, README pin table, CHANGELOG row
+   "Unreleased"). Static suite 229/229 on 7 and 5.1. OZOFiles 1.4.0 needs
+   only OZOLogger 1.1.0+, so the "Removing unpinned version 1.9.1 of OZO"
+   warning should no longer appear. Committed `d522c1e`. **Build test
+   passed (2026-12-24):** the human rebuilt both labs from `d522c1e`
+   (hand-filled `C:\ozo-lab`) and populated AD; Linny found no fault on the
+   DC or either Linux VM, and the 1.9.1 warning is absent (details:
+   `claude/labs/ozo-ad-lab-history.md`, "2026-12-24 build checks"). Left:
+   release **v2.1.1** (the human, 2026-12-24), then
+   Implement-Prerequisites pins the new commit (`-LabReleaseCommit`) and is
+   republished.
+1. **Decided (the human, 2026-12-19): option 1, no build change.** Optional
+   for a later cycle: the README and write-up don't say so for everyday cold
+   starts (README `:76` only says the client needs the DC running); a
+   sentence "start the DC first and wait about 3 minutes" would help
+   readers. Ask the human. Background: investigated by
+   Linny 2026-12-19 (KNOWLEDGE.md, "DHCP after a cold start"): not a fault.
+   The delayed start brings DHCPServer up about 140 s after boot; a client
+   started at the same time gives up at about 133 s, sits on 169.254.x and
+   heals itself about 7.5 minutes after boot. Option 1 (no build change; the
+   cold-start checklist in `claude/labs/ozo-ad-lab.md` now says start the DC
+   first, or `Start-Service DHCPServer` early) is in place. Option 2, Linny's
+   pick only if cold starts must need no step: a DC startup task that waits
+   (bounded) for AD, then starts DHCPServer, keeping the delayed start as the
+   fallback; one manual run proved the idea (client served at 76 s). Pshelly
+   writes it and its tests (notes in Linny's KNOWLEDGE.md section), OZO-Lab
+   v2.2.0, verified by a rebuild and a hands-off cold start.
+2. **Low, Pshelly (next cycle):** test `New-DfsnRoot`'s arguments in the
+   D14 tests (Contesta's E14: `-Type DomainV2` survived); replace the client
+   D15 scheduled-task "stub only when missing" with a module check.
+3. **Optional, Linny:** Contesta's Low notes (LOG.md, 2026-12-13): an
    AlmaLinux once-only check for the log line (LA9); loosen pscheck's tag
    regex (`Tests/Linux/Debian/pscheck.py:285`).
-6. **The human:** take `Media/ozo-lab-files.jpg` (global
+4. **Optional, the human:** a calmer DFS Namespace wait message (27 tries,
+   about 13 minutes, both builds; global `REBUILD-2026-12-19.md` item 8).
+5. **The human:** take `Media/ozo-lab-files.jpg` (global
    `writeup-drafts/README.md`).
 
 ## Done but unverified
 
-- The v2.1.0 pins (2026-12-18): static tests only; first real build is step 3.
 - M3 (lab VMs reach the LAN through WinNAT) is **Inferred**; closed without a
   test (no agent gets build-host access).
+- The client unattended join still fails (no network in specialize); the
+  `Add-Computer` fallback joins it. Working as designed, both builds.
 
 ## Open questions
 
-- Answered (the human, 2026-12-19): the DC's directory was unpopulated
-  because the optional directory-objects and delegations steps were never
-  run, only planned. No defect. Run them at the next rebuild (plan step 2).
+- Is it intended that `C:\Share` grants Domain Users read on the root folder
+  only (no `(OI)(CI)`), so nothing created under it is readable by Domain
+  Users unless granted? (Linny, 2026-12-19; KNOWLEDGE.md, ABE section.)
 - Not scheduled (Linny, outside scope): firewall off on both VMs
   (documented in SECURITY.md); DomainMode/ForestMode 7; `krbtgt` and
   Administrator moved out of `CN=Users`; `Remove-NTFSAccess` may have no

@@ -2,6 +2,49 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-23 to 2026-12-24 (2.1.1: OZOFiles 1.4.0 pin)
+
+Agents: the consultant, Linny (post-build checks), Contesta (pre-release run).
+- DC pin OZOFiles 1.3.0 -> 1.4.0 (`d522c1e`; the human's decision). The human
+  rebuilt both labs from it; Linny: no fault, the 1.9.1 unpinned-OZO warning
+  gone (`claude/labs/ozo-ad-lab-history.md`, "2026-12-24 build checks").
+- Contesta at `d63db58`: green and sound, 229/229 on 7.6.11 and 5.1, exit 0.
+  Pin mutants M1-M8, 7 killed; M7 (a well-formed but unpublished pin typed the
+  same in script and README) survives: only a build or an optional live
+  Gallery-existence test could catch it. Not tested (Low, optional): module
+  pins against each other's requirements (OZOFiles 1.4.0 needs OZOLogger 1.1.0+).
+
+## 2026-12-19 (README credit: Claude only)
+
+Agents: the consultant, Commela (README edit), Lawra (wording review).
+- Acknowledgements in the root README now credits Claude (Anthropic) and Claude Code only,
+  not individual agents (the human's decision; wording rules in Orchestrator
+  `claude/agents/commela.md`). Contributors below stays the internal record.
+- Documentation only; no tests run. Before a release, check the credit's versions
+  ("Version N was" versus "and later") still match.
+
+## 2026-12-19 (consultant, Linny: DHCP after a cold start)
+
+- Agents: the consultant, Linny.
+- Linny's three cold starts: not a fault. DHCPServer's delayed start brings it up about 140 s after boot; a client started at the same time gives up at about 133 s and heals itself about 7.5 minutes after boot. Detail: KNOWLEDGE.md, "DHCP after a cold start".
+- The human chose option 1 (no build change; start the DC first). Cold-start checklist updated in `claude/labs/ozo-ad-lab.md`.
+
+## 2026-12-19 (consultant: v2.1.0 rebuild checked; ABE verified)
+
+- Agents: the consultant, Linny (DC; ABE test), Pshelly (client).
+- The human rebuilt the AD lab from the Gallery (Implement-Prerequisites 1.0.2, its D32 verified: no "Create Directory" prompts) and ran the directory-objects and delegations steps.
+- Linny, DC: v2.1.0 files (SHA-256 of the `git archive` form; raw LF blobs differ), pins only (OZO 1.10.0, OZOFiles 1.3.0, OZOStrings 1.5.0, scripts 1.0.1 and setup 1.1.0), every stage once, no 1001 event, 20 MB log; directory 0 misses (44 OUs with Domain Controllers, 24 users, 141 groups, 26 GPOs, 40/40 delegations, 45 GPO permissions); ABE on and surviving a Dfs restart and a reboot; dcdiag DFSREvent and SystemLog build-window noise only. New: "Removing unpinned version 1.9.1 of OZO" (KNOWLEDGE.md).
+- Pshelly, client `WIN-TQOMHMJBEKF`, 172.16.1.101: v2.1.0 files, pins only (OZO 1.10.0, OZOLogger 1.2.1), no 1001, 20 MB log, `Add-Computer` fallback join again, D15 final-restart task ran and deleted itself. The setup's `ozo-messages.dll` is unsigned (built locally, **Inferred**).
+- ABE behaviour test with a standing fixture (KNOWLEDGE.md): works. DHCPServer Stopped after the cold start again (STATUS step 1). No build fault: no v2.1.1.
+
+## 2026-12-19 (consultant: v2.1.0 released)
+
+- Agents: the consultant, Pshelly (ABE fix D28; tests), Commela (wording), Contesta (three runs).
+- The human: the DC directory was empty because the optional steps weren't run (no defect); fold ABE into v2.1.0, keep release first with the fix non-fatal.
+- Contesta: 220 green with gaps (pins; mutants P1-P10, README drift survived) -> gaps filled -> 229 green with gaps (A1-A21, P8-P9b, R1-R7; A20 survived) -> fixed -> **229/229 green and sound at 08f1ced** (E0-E16; E14 survived, below). Mutant definitions are in her reports as summarised here; next time keep a list in `Tests/` or here.
+- **Released v2.1.0:** PR #6, squash `5cdc0b7`, https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.0. `development` rebuilt from `main`.
+- Open, Low (Pshelly, next cycle): E14, no test checks `New-DfsnRoot`'s arguments (`-Type DomainV2`, path, target, `-ErrorAction Stop`); the client D15 scheduled-task stubs still use "stub only when missing" (dead code on Windows; inconsistent only).
+
 ## 2026-12-19 (consultant: public-path rebuild checked; release-first order)
 
 - Agents: the consultant, Linny (DC), Pshelly (client).

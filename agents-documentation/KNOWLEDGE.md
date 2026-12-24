@@ -42,7 +42,7 @@ Never copy a lab password into these files; the source of truth is the write-up'
 - **No error handling in the build scripts (before 2026-12-05):** no `Try`/`-ErrorAction Stop`; a failed step is visible only in the transcript, and the second-boot script removes its scheduled task and restarts even if earlier steps failed. **Verified** (reading). Fixed in the server oobeSystem script on 2026-12-05; the client scripts are still unguarded (Dinny's and Pshelly's work).
 - **First/second boot detection (before 2026-12-05)** relied on whether the transcript log exists. Replaced by stage markers and the domain role on 2026-12-05.
 - **`ozo-ad-lab-configuration.json` group order matters:** `ozo-ad-manage-directory-objects` creates groups in file order and adds each to its `Groups` (these are *parent* groups, not members) right after creating it, and skips a group that already exists. So a parent must appear earlier in the file, and a duplicate entry is silently ignored. "IT AD Delegates" was listed twice; only the first (the "All ..." parents) took effect. Merged into one entry, at the second position, with both parent lists, on 2026-12-05. **Verified** (reading `ozo-ad-manage-directory-objects.ps1` 0.0.1).
-- **DHCP cold-start race** (DHCP refuses to serve until AD confirms authorisation) is documented in the lab notes, with "a permanent fix belongs in the OZO-AD-Lab build". **Verified** there (2026-12-03). The server build sets `DHCPServer` to Automatic (Delayed Start) since 2026-12-05; whether that's enough is **unverified** until a rebuild (fallback: `Restart-Service DHCPServer`).
+- **DHCP cold-start race** (DHCP refuses to serve until AD confirms authorisation) is documented in the lab notes, with "a permanent fix belongs in the OZO-AD-Lab build". **Verified** there (2026-12-03). The server build sets `DHCPServer` to Automatic (Delayed Start) since 2026-12-05. That fixed the server side (no 1046/1059 on 2026-12-19) but leaves the client on 169.254.x.x for about 7.5 minutes after a cold start: see "DHCP after a cold start (2026-12-19)".
 - The second-boot `Get-ADObject -Filter *` plus `Where-Object { $_.ObjectClass.ToLower() -eq ... }` would read better and filter left as `-Filter "ObjectClass -eq 'group'"`. **Verified** (reading); a nit.
 
 ## Developed expertise
@@ -60,6 +60,18 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
 - **Module order doesn't matter in `$GalleryModules` (Pshelly, 2026-12-10).** OZOFiles requires OZO 1.6.0 and OZOLogger 1.1.0 or later (no others in the table require a pinned one), so installing it may also fetch the latest of both. Putting them first wouldn't stop that: the build uses `Install-Module -Force`, and PowerShellGet 1.0.0.1 tells its provider about installed modules, and skips installed dependencies, only without `-Force` (`PSModule.psm1` lines 10606 and 10785). `Remove-OZOLabUnpinnedModule` removes the extra versions. **Verified** by reading the source; not run.
 - **Install-Script ignores the pins for dependencies (Verified 2026-12-08, Pshelly).** A script's `RequiredModules` without a version (`ozo-ad-manage-delegations` 0.0.1: OZO, OZOAD, OZOFiles, OZOLogger; `ozo-ad-manage-directory-objects` 0.0.1: ImportExcel, OZO, OZOLogger) make `Install-Script` (PowerShellGet 1.0.0.1 and 2.2.5) resolve each to the latest Gallery release, even when a pinned version is installed. `Save-Script` does the same (checked: it saved OZOLogger 1.2.0). Neither has `-SkipDependencies`. On 2026-12-08 OZOLogger 1.2.0 (Sectigo-signed `.psm1`, unsigned `.psd1`, no catalog) was refused by the publisher check against the catalog-signed 1.1.0, and stage 1 failed. Fix (D13): `Install-OZOLabGalleryScript` downloads `https://www.powershellgallery.com/api/v2/package/<name>/<version>`, checks the nuspec id and version and the Authenticode signer allowlist, copies the `.ps1` to `$Env:ProgramFiles\WindowsPowerShell\Scripts` and adds that folder to the machine Path. `Get-InstalledScript` doesn't list these scripts and `Update-Script` won't touch them, which suits pins. Item (2) below is answered: it does reinstall them.
 - **OZOLogger 1.2.0 pin (2026-12-08).** Rechecked by Pshelly on 2026-12-08, from both a `Save-Module` copy and the raw nupkg downloaded from the Gallery API: `OZOLogger.psm1` is Valid, signed by Sectigo `CN=Lievertz Andrew Hubert` (on the allowlist); `OZOLogger.psd1` is `NotSigned` and has no `# SIG # Begin signature block`; there's no `.cat`. So the published 1.2.0 `.psd1` isn't signed, whatever the publishing process intends; worth checking in OZO-Publish-PowerShell. The lab's signer allowlist gates only the scripts (`Test-OZOLabSignature`), not modules; modules rely on `Install-Module`'s own checks. On a fresh VM 1.2.0 is the only version, so the publisher check has nothing to compare against. On a VM that already has 1.1.0 (such as the current DC), remove 1.1.0 first.
+- **"WARNING: Removing unpinned version 1.9.1 of OZO." is expected in the DC's
+  stage-1 transcript** (v2.1.0 build, Linny, 2026-12-19, **Verified**): it's
+  `Remove-OZOLabUnpinnedModule` doing its job after OZOFiles 1.3.0 pulled an
+  extra OZO in; the end state has only the pins. Why 1.9.1 rather than the
+  latest 1.10.0 is a **Hypothesis**: PowerShellGet 1.0.0.1 may compare the
+  versions as strings. Expect the line on every build while OZO is 1.10 or
+  later; it isn't a failure. **Outdated from `d522c1e` (OZOFiles 1.4.0
+  pin) on:** OZOFiles 1.4.0 requires only OZOLogger 1.1.0, not OZO, and the
+  2026-12-24 build's log (`C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`)
+  has no such warning (Linny, **Verified**). Its install fetches OZOLogger at
+  the Gallery's latest, so expect "Removing unpinned version ... of OZOLogger"
+  once an OZOLogger newer than the pin is published; that's by design.
 - **Before releasing OZO Lab v2.0.0, revisit every module and script pin in every OZO Lab script.** The human is bringing the modules up to a new standard in a separate session; most will get a minor version bump (decided 2026-12-08).
 - **Every module a pinned script needs must be in `$GalleryModules`.** The scripts no longer pull anything in, so a new dependency in a bumped script pin must be pinned too, or the script fails at run time.
 - To confirm: (1) `Get-PackageProvider -ListAvailable -Name NuGet` doesn't prompt to bootstrap under PackageManagement 1.0.0.1 as SYSTEM in specialize; (2) PowerShellGet 1.0.0.1 `Install-Script` doesn't reinstall dependency modules already present; (3) the "overridden by a more specific scope" error from `Set-ExecutionPolicy` is caught and the result checked with `Get-ExecutionPolicy` (**Verified** in the real build, 2026-12-07: stage 1 passed and stage 2 ran); (4) `[String]$Result.Status -ne "Success"` is the right test on `Install-ADDSForest`; (5) `Write-Host` in the server oobeSystem script (deliberate: output goes to the transcript and functions mustn't emit to the pipeline); (6) `Test-OZOLabSignature` is duplicated between server and client (a shared file would need copying onto both ISOs).
@@ -93,7 +105,35 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
   reads Unrestricted and `Get-DfsnRoot` has no ABE flag. **Verified**
   2026-12-19 (Linny). Cause **Inferred**: creating the domain root resets
   it. Whether earlier builds had ABE: unknown.
-- **ABE fix (D28, Pshelly, 2026-12-19), Unverified in a build:** stage 2
+- **ABE fix (D28) verified in the v2.1.0 build (Linny, 2026-12-19).**
+  The transcript has both "Access-based enumeration is on ..." lines and no
+  warning. `(Get-DfsnRoot \\contoso.com\Share).Flags` is exactly
+  `AccessBased Enumeration`, `(Get-SmbShare Share).FolderEnumerationMode` is
+  `AccessBased`, and `dfsutil property abe \\contoso.com\Share` says "ABDE
+  ENABLED". All of these stayed on after `Restart-Service Dfs -Force` and
+  after a full reboot of the DC. So the service doesn't rewrite the share
+  at startup; the v2.0.0 reset happened when the root was created
+  (**Inferred**). **Verified**.
+- **ABE behaviour (Linny, 2026-12-19, Verified):** a standing fixture is
+  on the DC: `C:\Share\ABE-Test-Admins-Only` (protected; SYSTEM,
+  Administrators, Domain Admins full) and `C:\Share\ABE-Test-Everyone`
+  (inherits, plus Domain Users `(OI)(CI)(RX)`). From the client, through
+  either `\\contoso.com\Share` or `\\dc.contoso.com\Share`, `msantos` lists
+  only ABE-Test-Everyone and the Administrator lists both. Opening the hidden
+  folder by full path gives *not found*, not access denied; creating a file
+  inside it gives access denied (0x80070005), while a missing folder gives
+  path not found (0x80070003). Use the create test to prove a folder is
+  hidden rather than missing.
+- **`C:\Share` grants Domain Users read on the root folder only** (no
+  `(OI)(CI)`), so a folder created under it isn't readable by Domain Users
+  unless granted. **Verified** (Linny, 2026-12-19); whether that's intended
+  is an open question (STATUS.md).
+- **`Get-DfsnRoot` fails for minutes after a DC boot** ("Can't enumerate DFS
+  namespaces ... One or more parameter values passed to the method were
+  invalid"), still at 3 minutes; `dfsutil` works and clients reach the
+  namespace. **Inferred:** the same delay the build waits out. After a boot,
+  check with `dfsutil` or wait. (Linny, 2026-12-19.)
+- **ABE fix (D28, Pshelly, 2026-12-19), as built:** stage 2
   calls `Enable-OZOLabShareAccessBasedEnumeration` right after
   `Wait-OZOLabDfsnRoot` (including when the root already existed): first
   `Set-DfsnRoot -Path \\contoso.com\Share -EnableAccessBasedEnumeration
@@ -147,3 +187,12 @@ no coverage that still applies was lost in the move.**
 - **Debian. Killed:** DC2 max; DC3 password yes; DC4 no chage; DC6 URL header;
   DK1 header check; DK2 max ok; DK3 empty passwords; DK4 boot-line URL.
   **Survived:** DC1 no `set -e`; DC5 guided 45 GB.
+
+## DHCP after a cold start (2026-12-19, Linny)
+
+Three cold starts of the v2.1.0 lab (DC and client started together), read-only on the build. Times are seconds after each VM's boot.
+
+- **DHCPServer doesn't fail; it is delayed.** Config as the build intended: `START_TYPE 2 AUTO_START (DELAYED)`, `DelayedAutostart` 1, depends on RpcSs, Tcpip, SamSs, EventLog, EventSystem only; no triggers; `sc.exe qfailure` RESTART 120 s, RESTART 300 s, reset 900 s (exit 0 each). Stopped until ~137-143 s, then Running; System log 1056 (no DNS credentials), 7036 running, 1044 (authorized) within the same second. No 7000-7043 errors, no 1046/1059, no stop afterwards. Earlier boots today show the same ~2 min 15 s gap (19:18:49 to 19:21:04, 19:59:14 to 20:01:29, 20:23:48 to 20:26:05). **Verified**. So every "DHCPServer Stopped after a cold start" note was a check made inside that window. **Inferred** for the earlier sessions (their timings weren't recorded).
+- **The client loses the race by seconds.** Client gives up at ~133 s (Dhcp-Client/Admin 1001, error 0x79, "will continue to try"), sits on 169.254.233.68, and retries 5 minutes later: 172.16.1.101 at 20:37:36, exactly 5 min 5 s after the 1001 and ~7 min 18 s after boot, with no help. **Verified**. Why it doesn't keep its unexpired 8-day lease (gateway check) is not checked.
+- **Starting DHCPServer as soon as the DC accepts PowerShell Direct (~55 s, the "credential is invalid" phase ends) works:** Running at 61 s, 1044 at once (no 1046), and the client had 172.16.1.101 at 76 s with no 1001 and no renew; `nltest /dsgetdc:contoso.com` found `dc.contoso.com`. **Verified** (one run). That is the evidence for a startup-task fix.
+- Microsoft: a delayed auto-start service starts "after other auto-start services are started plus a short delay ... There is no specific time guarantee"; a demand start shortly after boot starts it at once (Learn, `SERVICE_DELAYED_AUTO_START_INFO`). Recovery actions don't apply: the service never fails.

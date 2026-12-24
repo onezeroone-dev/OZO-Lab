@@ -1,5 +1,7 @@
 # Lock root's password when the ISO's key is installed
 
+Status: **Done** 2026-12-12. Built by Linny and proved in nested guests (DECISIONS D25).
+
 Approved by the human, 2026-12-10. Built by Linny, 2026-12-12 (D25); proved in nested guests. The design was
 **Inferred** before the build.
 

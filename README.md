@@ -101,7 +101,7 @@ Everything installed from the PowerShell Gallery is pinned to an exact version. 
 |NTFSSecurity|4.2.6|Domain controller|
 |OZO|1.10.0|Both|
 |OZOAD|1.1.1|Domain controller|
-|OZOFiles|1.3.0|Domain controller|
+|OZOFiles|1.4.0|Domain controller|
 |OZOLogger|1.2.1|Both|
 |OZOStrings|1.5.0|Domain controller|
 |ozo-ad-manage-delegations|1.0.1|Domain controller|
@@ -285,7 +285,7 @@ See [the OZO Lab change log](CHANGELOG.md).
 ## License
 Copyright (C) 2025-2026 Andy Lievertz.
 
-The files in this repository are free software, released under the [GNU General Public License, version 2 only (GPL-2.0-only)](LICENSE). They come with no warranty, to the extent permitted by law; see sections 11 and 12 of the licence.
+The files in this repository are free software, released under the [GNU General Public License, version 3 only (GPL-3.0-only)](LICENSE). They come with no warranty, to the extent permitted by law; see sections 15 and 16 of the licence. Releases before 2.1.1 were released under the GNU General Public License, version 2 only (GPL-2.0-only), and keep it.
 
 The Windows installation media and evaluation software that the lab is built from aren't part of this repository. They come from Microsoft, under Microsoft's own licence terms, which this licence doesn't change. Among other things, those terms say that you may not use evaluation software in a production environment or after its evaluation period ends: 180 days for Windows Server 2025 and 90 days for Windows 11 Enterprise. Rebuild the lab for testing as often as you need, but not just to keep using the evaluation software past its evaluation period.
 
@@ -303,4 +303,4 @@ Contoso is a fictitious company that Microsoft uses in its documentation. The la
 ## Acknowledgements
 Special thanks to my employer, [Sonic Healthcare USA](https://sonichealthcareusa.com), who supports the growth of my PowerShell skillset and enables me to contribute portions of my work product to the PowerShell community.
 
-This project was developed with Claude (Anthropic) through Claude Code, working as a consultant alongside the agents Pshelly (PowerShell build scripts, fixes and tests), Linny (server build review and fixes, build diagnosis, the static tests, and the Linux installer files and their tests), PaulBlart (security reviews), Dinny (client build and operator-experience review, and the architecture diagram), Commela (comments and documentation), Lawra (licensing and Microsoft media review) and Contesta (test audits and independent test runs). The consultant and the agents are all Claude, run through Claude Code with different instructions. The maintainer, Andy Lievertz, directed and reviewed all of this work and remains responsible for it.
+The maintainer wrote versions 0.0.1 to 1.0.0 of this project. Version 2.0.0 and later were developed with Claude (Anthropic) through Claude Code. The maintainer directed and reviewed that work and remains responsible for the whole project.
