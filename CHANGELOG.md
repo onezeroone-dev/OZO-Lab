@@ -2,7 +2,7 @@
 
 |Date|Version|Comment|
 |----|-------|-------|
-|2026-Dec-23|Unreleased|Changed: the domain controller installs OZOFiles 1.4.0, which no longer pulls in an extra copy of the OZO module.|
+|2026-Dec-24|2.1.1|Changed: the domain controller installs OZOFiles 1.4.0, which no longer pulls in an extra copy of the OZO module.|
 |2026-Dec-19|2.1.0|Fixed: the domain controller turns on access-based enumeration (people see only the folders they can open) for the `\\contoso.com\Share` namespace and its share once the namespace exists; a 2.0.0 build had it off on both, although the share is created with it on. If either step fails, the build warns and carries on, leaving that setting as it was.|
 |2026-Dec-18|2.1.0|Changed: the domain controller installs OZO 1.10.0, OZOFiles 1.3.0, the new OZOStrings 1.5.0, `ozo-ad-manage-delegations` 1.0.1 and `ozo-ad-manage-directory-objects` 1.0.1; the client installs OZO 1.10.0. The two AD scripts now write report cells that Excel can't run as formulas.|
 |2026-Dec-18|2.1.0|Changed: both machines install `ozo-windows-event-log-provider-setup` 1.1.0. The One Zero One log grows to 20 MB, the setup script exits with 1 when it fails (the domain controller's build warns, the client's build reports an error), and it checks OZOLogger 1.2.1's signatures and hashes.|

@@ -66,7 +66,12 @@ Written by Linny on 2026-12-05; none of these has run in a VM. The line numbers 
   extra OZO in; the end state has only the pins. Why 1.9.1 rather than the
   latest 1.10.0 is a **Hypothesis**: PowerShellGet 1.0.0.1 may compare the
   versions as strings. Expect the line on every build while OZO is 1.10 or
-  later; it isn't a failure.
+  later; it isn't a failure. **Outdated from `d522c1e` (OZOFiles 1.4.0
+  pin) on:** OZOFiles 1.4.0 requires only OZOLogger 1.1.0, not OZO, and the
+  2026-12-24 build's log (`C:\ProgramData\OZO AD Lab\oobesystem-synchronous.log`)
+  has no such warning (Linny, **Verified**). Its install fetches OZOLogger at
+  the Gallery's latest, so expect "Removing unpinned version ... of OZOLogger"
+  once an OZOLogger newer than the pin is published; that's by design.
 - **Before releasing OZO Lab v2.0.0, revisit every module and script pin in every OZO Lab script.** The human is bringing the modules up to a new standard in a separate session; most will get a minor version bump (decided 2026-12-08).
 - **Every module a pinned script needs must be in `$GalleryModules`.** The scripts no longer pull anything in, so a new dependency in a bumped script pin must be pinned too, or the script fails at run time.
 - To confirm: (1) `Get-PackageProvider -ListAvailable -Name NuGet` doesn't prompt to bootstrap under PackageManagement 1.0.0.1 as SYSTEM in specialize; (2) PowerShellGet 1.0.0.1 `Install-Script` doesn't reinstall dependency modules already present; (3) the "overridden by a more specific scope" error from `Set-ExecutionPolicy` is caught and the result checked with `Get-ExecutionPolicy` (**Verified** in the real build, 2026-12-07: stage 1 passed and stage 2 ran); (4) `[String]$Result.Status -ne "Success"` is the right test on `Install-ADDSForest`; (5) `Write-Host` in the server oobeSystem script (deliberate: output goes to the transcript and functions mustn't emit to the pipeline); (6) `Test-OZOLabSignature` is duplicated between server and client (a shared file would need copying onto both ISOs).
