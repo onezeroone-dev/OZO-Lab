@@ -2,6 +2,18 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-23 to 2026-12-24 (2.1.1: OZOFiles 1.4.0 pin)
+
+Agents: the consultant, Linny (post-build checks), Contesta (pre-release run).
+- DC pin OZOFiles 1.3.0 -> 1.4.0 (`d522c1e`; the human's decision). The human
+  rebuilt both labs from it; Linny: no fault, the 1.9.1 unpinned-OZO warning
+  gone (`claude/labs/ozo-ad-lab-history.md`, "2026-12-24 build checks").
+- Contesta at `d63db58`: green and sound, 229/229 on 7.6.11 and 5.1, exit 0.
+  Pin mutants M1-M8, 7 killed; M7 (a well-formed but unpublished pin typed the
+  same in script and README) survives: only a build or an optional live
+  Gallery-existence test could catch it. Not tested (Low, optional): module
+  pins against each other's requirements (OZOFiles 1.4.0 needs OZOLogger 1.1.0+).
+
 ## 2026-12-19 (README credit: Claude only)
 
 Agents: the consultant, Commela (README edit), Lawra (wording review).
