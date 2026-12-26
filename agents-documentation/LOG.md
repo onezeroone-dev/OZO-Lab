@@ -2,6 +2,13 @@
 
 Newest first. Use 3–6 lines per session.
 
+## 2026-12-26 (consultant: member threat model agreed)
+
+- Agents: the consultant; PaulBlart (drafted the file and its report earlier the same day).
+- The member threat model agreed with the human, choice by choice (D29): tier Published; the pass-through disk accepted; D3 moved out of the risk table; Debian's HTTP security source Low, checked on the lab VM.
+- Wording fix by the consultant: only administrators can change the DC's `C:\ProgramData\OZO AD Lab` (Users may read it; server `oobesystem-synchronous.ps1:574`).
+- Documentation only: no code changed, no suite run. The new file is ASCII; links checked.
+
 ## 2026-12-23 to 2026-12-24 (2.1.1: OZOFiles 1.4.0 pin)
 
 - **Released v2.1.1** (2026-12-24, PR #7, squash `a3c9e77`, https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.1);

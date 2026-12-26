@@ -1,6 +1,6 @@
 # Status: resume here
 
-Last handoff: 2026-12-19
+Last handoff: 2026-12-26 (the member threat model agreed, [THREAT-MODEL.md](THREAT-MODEL.md); documentation only)
 
 **Released: v2.1.1** (2026-12-24, PR #7, squash `a3c9e77`,
 https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.1): DC pin OZOFiles
@@ -36,6 +36,12 @@ since.
 None.
 
 ## Next steps
+
+**From the threat model session of 2026-12-26** (documentation only; these come before the numbered steps below):
+
+- **Commela:** match `SECURITY.md` to the agreed [THREAT-MODEL.md](THREAT-MODEL.md) (agreed 2026-12-26). The points to check are in `~/Git/Orchestrator/claude/reviews/2026-12-26-paulblart-ozo-lab-member-model.md`, "For Commela".
+- **A security review of the Windows builds is overdue:** last reviewed 2026-12-05; v2.1.0 and v2.1.1 raised pins and added OZOStrings and event-log setup 1.1.0. Brief PaulBlart with [THREAT-MODEL.md](THREAT-MODEL.md) and the shared model; for that review, the report's "Not done" list (signer matched by subject and issuer strings; Gallery modules have no hash or signer check). Ask the human when.
+- **Record slips to fix (documentation only):** the report's "Contradictions in the record or the code" (D21's pins are two releases behind and not marked superseded; `KNOWLEDGE.md:35` line numbers; `KNOWLEDGE-ALMALINUX.md:46`).
 
 0. **Implement-Prerequisites 1.0.4** (its repo): `-LabReleaseUri` and
    `-LabReleaseCommit` default to v2.1.1 (`a3c9e77aa3532a792abcd0755fafd15abe585051`);

@@ -233,3 +233,15 @@ supersedes the old one, and note that in the old entry.
 - **Revisit if:** the rebuild shows a warning, either setting off, or the
   share flipping back after a Dfs restart or reboot (then drop the share
   step, or set it after each start).
+
+## D29: The member threat model, agreed (2026-12-26, the human)
+
+- **Decision:** [THREAT-MODEL.md](THREAT-MODEL.md) is agreed; tier **Published**. Drafted by PaulBlart with the code open; the consultant checked its claims against the code; the human decided each choice.
+- **Last review line:** "2026-12-12 (Linux installers only; Windows builds 2026-12-05)". The v2.1.0 and v2.1.1 pin raises have had no security review.
+- **The pass-through disk (D18):** accepted by the human on 2026-12-26 as its own risk (a real disk at SCSI LUN 0 of a Hyper-V VM would be erased). Reopening condition: D18's.
+- **D3 isn't a risk row:** the unverified script is never run; it is described with the security controls.
+- **Debian security updates over HTTP (D16):** Low. Reopen when the preseed's package sources next change, or anything weakens apt's signature check for that source. **Verified** 2026-12-26 on the Debian lab VM: `security.debian.org` is `http://`, the rest `https://`.
+- **Rule for old accepted findings (all four OZO Lab repos):** one whose attacker is out of scope since 2026-12-26 stays an accepted-risk row only if the record already has its own reopening condition; otherwise it is under "Noted, no change". Here: L8/D2 and D19.
+- **The lab domain's contents** (`ozo-ad-lab-configuration.json`) aren't security findings. A mistake there is a bug; changes to that file get an AD review (Linny or Dinny), not a security one.
+- **Why:** `~/Git/Orchestrator/claude/knowledge/security-reviews.md`; the choices and reasons are in `~/Git/Orchestrator/claude/reviews/2026-12-26-paulblart-ozo-lab-member-model.md`.
+- **Revisit if:** the shared model's scope changes.
