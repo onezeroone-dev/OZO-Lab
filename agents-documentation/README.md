@@ -14,6 +14,7 @@ agent, but they're readable by the operator. They're maintained by the
 4. [DECISIONS.md](DECISIONS.md): why things are the way they are.
 5. [SOURCES.md](SOURCES.md): research references.
 6. [LOG.md](LOG.md): session history, if you need more context.
+7. [HISTORY.md](HISTORY.md): finished text moved out of STATUS.md, word for word.
 
 Approved plans are kept in [plans/](plans/), named
 `<project>-<subject>-plan-<variant>.md`.

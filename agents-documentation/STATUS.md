@@ -15,15 +15,8 @@ released 2026-12-19** (both immutable; v2.1.0 squash `5cdc0b7`: build pins
 raised after function consolidation, Event Log Provider Setup 1.1.0, ABE fix
 D28).
 
-**v2.1.0 is verified in a real build (2026-12-19).** The human rebuilt the AD
-lab from the Gallery (Implement-Prerequisites 1.0.2), including the optional
-directory-objects and delegations steps. Linny (DC) and Pshelly (client) found
-**no build fault**, so there's no v2.1.1: v2.1.0 files on both VMs, pins only,
-valid signatures, every stage once, no OZOLogger 1001 event, a 20 MB log, the
-directory complete (0 misses against the JSON), and ABE working and surviving a
-Dfs restart and a full reboot. Details: LOG.md and
-`~/Git/Orchestrator/claude/labs/ozo-ad-lab.md` ("2026-12-19 v2.1.0 build
-checks"). The build-pins plan (`plans/ozo-lab-build-pins-plan-1.md`) is complete.
+**v2.1.0 was verified in a real build on 2026-12-19:** no build fault (the
+paragraph is in [HISTORY.md](HISTORY.md); details in LOG.md).
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
 equivalent, 229/229 (2026-12-19); Linux
@@ -43,9 +36,8 @@ None.
 - **A security review of the Windows builds is overdue:** last reviewed 2026-12-05; v2.1.0 and v2.1.1 raised pins and added OZOStrings and event-log setup 1.1.0. Brief PaulBlart with [THREAT-MODEL.md](THREAT-MODEL.md) and the shared model; for that review, the report's "Not done" list (signer matched by subject and issuer strings; Gallery modules have no hash or signer check). Ask the human when.
 - **Record slips to fix (documentation only):** the report's "Contradictions in the record or the code" (D21's pins are two releases behind and not marked superseded; `KNOWLEDGE.md:35` line numbers; `KNOWLEDGE-ALMALINUX.md:46`).
 
-0. **Implement-Prerequisites 1.0.4** (its repo): `-LabReleaseUri` and
-   `-LabReleaseCommit` default to v2.1.1 (`a3c9e77aa3532a792abcd0755fafd15abe585051`);
-   until it's published, new labs get v2.1.0 (OZOFiles 1.3.0).
+0. **Done 2026-12-25:** Implement-Prerequisites 1.0.4 is released and
+   defaults to v2.1.1 (the step's text is in [HISTORY.md](HISTORY.md)).
 1. **Decided (the human, 2026-12-19): option 1, no build change.** Optional
    for a later cycle: the README and write-up don't say so for everyday cold
    starts (README `:76` only says the client needs the DC running); a
