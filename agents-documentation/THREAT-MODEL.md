@@ -1,11 +1,12 @@
 # Threat model
 
-This file says what this repository protects, against whom, and which risks
-are accepted. Security findings are rated against it.
+How this file is used: `~/Git/Orchestrator/claude/knowledge/security-reviews.md`.
+Risks accepted for every software project:
+`~/Git/Orchestrator/claude/knowledge/accepted-risks.md`.
 
 Agreed with the human: 2026-12-26. Last security review: 2026-12-26 (Windows builds only; Linux installers 2026-12-12).
 
-**Inherits from:** OZO Lab, the threat model shared by the lab's repositories. It's kept privately; what a reader needs from it is in [SECURITY.md](../SECURITY.md).
+**Inherits from:** OZO Lab (`~/Git/Orchestrator/claude/global-projects/ozo-lab/THREAT-MODEL.md`)
 
 **Tier:** Published: other people build VMs from the release, where its files run unattended as SYSTEM, Administrator or root and erase the disk they start on.
 

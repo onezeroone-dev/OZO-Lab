@@ -8,7 +8,7 @@ Agents: the consultant, PaulBlart (review), Commela (documents).
 - PaulBlart, round one on the Windows builds: no critical, high or medium; L1 (OZOFiles brings in the newest OZOLogger until the build removes it), I1, I2 noted in THREAT-MODEL.md. Report in Orchestrator `claude/reviews/`.
 - Commela: `SECURITY.md`, `README.md` and record slips. Static suite 229 passed, exit 0 (7).
 - The human: `C:\Share` closed to domain users below the top folder is intended (D30); `icacls` on the lab DC confirms it.
-- Public threat model no longer carries private paths (the human).
+- The consultant's mistake, undone: the Orchestrator paths in THREAT-MODEL.md were taken out and put back the same day: they are there by design (`~/Git/Orchestrator/claude/reviews/2026-12-25-paulblart-threat-model-inheritance.md`).
 
 ## 2026-12-26 (consultant: member threat model agreed)
 
