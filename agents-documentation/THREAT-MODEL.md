@@ -1,12 +1,11 @@
 # Threat model
 
-How this file is used: `~/Git/Orchestrator/claude/knowledge/security-reviews.md`.
-Risks accepted for every software project:
-`~/Git/Orchestrator/claude/knowledge/accepted-risks.md`.
+This file says what this repository protects, against whom, and which risks
+are accepted. Security findings are rated against it.
 
-Agreed with the human: 2026-12-26. Last security review: 2026-12-12 (Linux installers only; Windows builds 2026-12-05).
+Agreed with the human: 2026-12-26. Last security review: 2026-12-26 (Windows builds only; Linux installers 2026-12-12).
 
-**Inherits from:** OZO Lab (`~/Git/Orchestrator/claude/global-projects/ozo-lab/THREAT-MODEL.md`)
+**Inherits from:** OZO Lab, the threat model shared by the lab's repositories. It's kept privately; what a reader needs from it is in [SECURITY.md](../SECURITY.md).
 
 **Tier:** Published: other people build VMs from the release, where its files run unattended as SYSTEM, Administrator or root and erase the disk they start on.
 
@@ -31,7 +30,10 @@ Agreed with the human: 2026-12-26. Last security review: 2026-12-12 (Linux insta
   first, and from there has what the shared model's NAT row gives a lab VM.
   - PowerShell Gallery modules, three of them from other publishers (DSACL,
     ImportExcel, NTFSSecurity): exact version from `PSGallery` only. The
-    build scripts check no hash or signer for modules.
+    build scripts check no hash or signer for modules. One exception to the
+    exact version: on the domain controller, OZOFiles brings in the newest
+    OZOLogger as a dependency, and the build removes it later in the same
+    stage (L1 under "Noted, no change").
   - PowerShell Gallery scripts: the exact package, its id and version, and
     a valid signature from a signer on the allow-list (subject and issuer),
     checked before the copy and again before the one script the build runs
@@ -113,3 +115,21 @@ locked once the ISO's key is installed (D22, D25).
   `/root/ozo-root-key.log` (D19). Precondition: someone who can change the
   ISO before it's used. Review of 2026-12-10 (out of scope since
   2026-12-26).
+- **The domain controller's build downloads the newest OZOLogger** (L1). Low.
+  OZOFiles 1.4.0 asks for OZOLogger 1.1.0 or later, so the newest one sits
+  beside the pinned one until the build removes it, before the event log
+  provider setup runs. No way to make it run in that time was found, though
+  the search wasn't exhaustive. Precondition: someone who can publish
+  OZOLogger as us. Review of 2026-12-26.
+- **Gallery modules are checked by version only,** not by hash or signer
+  (I1). Informational. DSACL 1.0.0, ImportExcel 7.8.10 and NTFSSecurity
+  4.2.6 aren't signed, so only a hash could cover them. Precondition:
+  someone who can make the Gallery serve different content for a version
+  already published (a Gallery compromise, out of scope, or a broken TLS
+  connection). Review of 2026-12-26.
+- **The domain controller tries the pinned NuGet provider only once** (I2),
+  in the specialize pass; the client tries again. Informational. If that
+  try fails, `Install-Module` would probably fetch the newest provider
+  instead (inferred, not run). Precondition: no network during that pass,
+  then someone who controls Microsoft's provider feed (out of scope).
+  Review of 2026-12-26.

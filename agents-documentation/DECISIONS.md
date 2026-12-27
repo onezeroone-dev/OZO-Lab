@@ -142,6 +142,7 @@ supersedes the old one, and note that in the old entry.
 - **D20's 13 delegation slips, in detail:** all 7 "Service Accounts" entries named the department's People group and OU; 6 of the 7 "Servers" entries named `Administration Servers Delegates`, giving it control of every department's servers. All fixed in 2431ce9.
 - **Guard:** a static test lists the Gallery modules each pinned script release requires, and fails if one isn't pinned high enough or a script pin is raised without updating the list.
 - **Revisit if:** any OZO module or AD script is released; bump and rebuild the ISOs.
+- **Update 2026-12-26:** the versions above are the ones decided on 2026-12-10; later releases raised some of them (CHANGELOG, 2.1.0 and 2.1.1). The current pins are the `$GalleryModules` and `$GalleryScripts` tables in the two `oobesystem-synchronous.ps1` scripts; README's "Pinned software" table lists them too, and a static test keeps it in step.
 
 ## D22: PaulBlart's F1, F4 and F5 fixed in the Linux installers (2026-12-10)
 
@@ -164,7 +165,7 @@ supersedes the old one, and note that in the old entry.
   - **The AD VMs' Windows Firewall is off and Remote Desktop is on.** The Windows builds here set both.
   - **Lab VMs reach the local network through NAT.** The switch is OZO-Lab-Implement-Prerequisites'.
   - **The ISOs erase the first disk without asking.** The answer files, kickstart and preseed here do it.
-  - **Secure Boot is off on the Linux VMs,** because the distributions don't sign the OpenZFS modules. OZO-Lab-Create-VMs sets it, and its SECURITY.md says so; this repo's doesn't.
+  - **Secure Boot is off on the Linux VMs,** because the distributions don't sign the OpenZFS modules. OZO-Lab-Create-VMs sets it, and its SECURITY.md says so; this repo's doesn't. (Update 2026-12-26: now it does.)
 - **Why:** the OZO Lab `OVERVIEW.md`, "Security against friction": these are possible but unlikely attacks on a disposable lab, and the fixes cost the operator more.
 
 ## D24: The Linux installers find the OS disk by its SCSI address (2026-12-10)
@@ -245,3 +246,14 @@ supersedes the old one, and note that in the old entry.
 - **The lab domain's contents** (`ozo-ad-lab-configuration.json`) aren't security findings. A mistake there is a bug; changes to that file get an AD review (Linny or Dinny), not a security one.
 - **Why:** `~/Git/Orchestrator/claude/knowledge/security-reviews.md`; the choices and reasons are in `~/Git/Orchestrator/claude/reviews/2026-12-26-paulblart-ozo-lab-member-model.md`.
 - **Revisit if:** the shared model's scope changes.
+
+## D30: `C:\Share` grants Domain Users the root folder only, on purpose (2026-12-26, the human)
+
+- **Decision:** the permissions stay as built: Domain Users can read
+  `C:\Share` itself, and nothing created under it (no `(OI)(CI)`).
+- **Why:** a new folder is closed to domain users by default. They gain
+  access only after an administrator grants it.
+- **Background:** Linny found it on 2026-12-19 (KNOWLEDGE.md) and asked
+  whether it was intended. The lab DC's permissions match (checked
+  2026-12-26, KNOWLEDGE.md).
+- **Revisit if:** the human wants new folders readable by default.

@@ -30,11 +30,12 @@ None.
 
 ## Next steps
 
-**From the threat model session of 2026-12-26** (documentation only; these come before the numbered steps below):
+**Done 2026-12-26 (documentation only):** `SECURITY.md` matched to the agreed [THREAT-MODEL.md](THREAT-MODEL.md); the record slips from the threat model session fixed with dated notes.
 
-- **Commela:** match `SECURITY.md` to the agreed [THREAT-MODEL.md](THREAT-MODEL.md) (agreed 2026-12-26). The points to check are in `~/Git/Orchestrator/claude/reviews/2026-12-26-paulblart-ozo-lab-member-model.md`, "For Commela".
-- **A security review of the Windows builds is overdue:** last reviewed 2026-12-05; v2.1.0 and v2.1.1 raised pins and added OZOStrings and event-log setup 1.1.0. Brief PaulBlart with [THREAT-MODEL.md](THREAT-MODEL.md) and the shared model; for that review, the report's "Not done" list (signer matched by subject and issuer strings; Gallery modules have no hash or signer check). Ask the human when.
-- **Record slips to fix (documentation only):** the report's "Contradictions in the record or the code" (D21's pins are two releases behind and not marked superseded; `KNOWLEDGE.md:35` line numbers; `KNOWLEDGE-ALMALINUX.md:46`).
+**Security review of the Windows builds: done 2026-12-26** (PaulBlart: no critical, high or medium; L1, I1 and I2 are under "Noted, no change" in THREAT-MODEL.md). Report: `~/Git/Orchestrator/claude/reviews/2026-12-26-paulblart-ozo-lab-windows-builds.md`. Left from it:
+
+- **At the next DC build:** look for "Removing unpinned version ... of OZOLogger" and a stage 1 that passes first time (L1).
+- **When the build files are next edited (Pshelly's opinion first):** L1's fix, a second try at the NuGet provider on the DC (I2), and dropping the unused SSL.com signer entry.
 
 0. **Done 2026-12-25:** Implement-Prerequisites 1.0.4 is released and
    defaults to v2.1.1 (the step's text is in [HISTORY.md](HISTORY.md)).
@@ -74,10 +75,6 @@ None.
 
 ## Open questions
 
-- Is it intended that `C:\Share` grants Domain Users read on the root folder
-  only (no `(OI)(CI)`), so nothing created under it is readable by Domain
-  Users unless granted? (Linny, 2026-12-19; KNOWLEDGE.md, ABE section.)
 - Not scheduled (Linny, outside scope): firewall off on both VMs
   (documented in SECURITY.md); DomainMode/ForestMode 7; `krbtgt` and
-  Administrator moved out of `CN=Users`; `Remove-NTFSAccess` may have no
-  effect; `netsh dhcp add securitygroups` runs twice.
+  Administrator moved out of `CN=Users`; `netsh dhcp add securitygroups` runs twice.

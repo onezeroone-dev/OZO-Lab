@@ -17,7 +17,7 @@ This repository was named `OZO-AD-Lab` until December 2026. Version 2.0.0 is the
 ## Security warning
 The lab's passwords are published on purpose. Keep the lab on its own disposable network: never connect its switch to your local network (LAN) or expose it with port forwarding, and never reuse these passwords or the lab VMs for anything real.
 
-Lab VMs can reach your LAN through network address translation (NAT). Windows NAT (WinNAT) forwards their traffic to any address the host can reach, including other machines on your LAN, and that traffic arrives with the host's IP address. A machine on your LAN therefore can't tell lab traffic from the host's own, so firewall rules or Secure Shell (SSH) `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
+Expect lab VMs to be able to reach your LAN through network address translation (NAT). Windows NAT (WinNAT) is designed to forward their traffic to any address the host can reach, including other machines on your LAN, and to send it with the host's IP address. This follows from how NAT works; it hasn't been measured in this lab. A machine on your LAN then can't tell lab traffic from the host's own, so firewall rules or Secure Shell (SSH) `from=` restrictions that allow the host also allow every lab VM. Treat the lab VMs as untrusted, and don't rely on the host's address to protect anything on your LAN.
 
 Some settings make the lab easy to use and are unsafe anywhere else:
 
@@ -91,7 +91,11 @@ The domain controller is the time source for the whole domain. The second stage 
 It first checks that NTP gets out through the host's NAT. If it doesn't, the domain controller keeps the Hyper-V host as its time source. If the change fails part-way, the script turns the Hyper-V provider back on. Either way, the stage never fails over the time source: problems are logged as warnings.
 
 ### Pinned software
-Everything installed from the PowerShell Gallery is pinned to an exact version. Each pinned script is downloaded as its exact Gallery package and installed without its dependencies, which are pinned separately in the table below, and only if it has a valid signature from the maintainer's code-signing certificates. The OZO Windows Event Log Provider setup script's signature is checked again before it runs. On the domain controller, a bad signature fails the stage, which is then retried; on the client, it's logged and the build carries on.
+Everything the builds keep from the PowerShell Gallery is pinned to an exact version. There's one brief exception on the domain controller: OZOFiles accepts any OZOLogger from 1.1.0 up, so installing it can bring in a newer OZOLogger than the pinned one. The build then shows a warning and removes the newer version before it runs the OZO Windows Event Log Provider setup script.
+
+Modules are pinned by version only: the build scripts don't check a module's hash or signer. At the pinned versions, DSACL, ImportExcel and NTFSSecurity aren't signed by their publishers.
+
+Scripts are checked further. Each pinned script is downloaded as its exact Gallery package and installed without its dependencies, which are pinned separately in the table below, and only if it has a valid signature from the maintainer's code-signing certificates. The OZO Windows Event Log Provider setup script's signature is checked again before it runs. On the domain controller, a bad signature fails the stage, which is then retried; on the client, it's logged and the build carries on.
 
 |Item|Version|Installed on|
 |----|-------|------------|
