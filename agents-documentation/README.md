@@ -41,6 +41,7 @@ list, so keep it accurate and don't remove past contributors.
 - Linny: server build review (DFSN, DHCP, robustness); server build fixes, pinned installs, signature gate, static test suite (2026-12-05); DC checks of the v2.0.0 and v2.1.0 builds and the ABE behaviour test (2026-12-19); DC and Linux VM checks of the 2.1.1 build (2026-12-24)
 - PaulBlart: security review; L8 closure and SECURITY.md review (2026-12-05)
 - PaulBlart, Claude (consultant) (2026-12-26): the member threat model, [THREAT-MODEL.md](THREAT-MODEL.md), drafted with the code open, checked against the code and agreed with the human
+- PaulBlart, Commela (2026-12-26): security review of the Windows builds; `SECURITY.md`, README and record corrections
 - Dinny: client build and operator-experience review; review of the client fixes; the OZO Lab architecture diagram (2026-12-05)
 - Commela: documentation and comment review; README, CHANGELOG, help and comments for v2.0.0 (2026-12-05)
 - Contesta: test audit and independent runs; static suite audit, green and sound (2026-12-05); D13-D15 mutation audit (2026-12-08); 2.1.1 pre-release run and pin mutants (2026-12-24)

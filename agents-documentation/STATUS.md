@@ -1,6 +1,6 @@
 # Status: resume here
 
-Last handoff: 2026-12-26 (the member threat model agreed, [THREAT-MODEL.md](THREAT-MODEL.md); documentation only)
+Last handoff: 2026-12-26 (Windows builds reviewed by PaulBlart, no critical, high or medium; `SECURITY.md` and `README.md` matched to the threat model; `C:\Share` decided and checked, D30; documentation only)
 
 **Released: v2.1.1** (2026-12-24, PR #7, squash `a3c9e77`,
 https://github.com/onezeroone-dev/OZO-Lab/releases/tag/v2.1.1): DC pin OZOFiles
@@ -19,9 +19,9 @@ D28).
 paragraph is in [HISTORY.md](HISTORY.md); details in LOG.md).
 
 **Tests:** static `pwsh -NoProfile -File .\Tests\Invoke-Tests.ps1` and the 5.1
-equivalent, 229/229 (2026-12-19); Linux
+equivalent, 229/229 (7: 2026-12-26; 5.1: 2026-12-24); Linux
 `pwsh -NoProfile -File ./Tests/Invoke-LinuxTests.ps1`, 319 + 326. Contesta's
-last audit: 2026-12-19, **green and sound** at 08f1ced (229). No code changed
+last audit: 2026-12-24, **green and sound** at d63db58 (229). No code changed
 since.
 
 ## Blocker
